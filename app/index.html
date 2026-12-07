@@ -213,6 +213,33 @@
   .kin-ans{margin-top:14px;width:100%;max-width:640px;text-align:left;display:grid;gap:10px}
   .kin-row{display:grid;grid-template-columns:5.5em 1fr;gap:8px;align-items:baseline;font-size:16px;line-height:1.7}
   .kin-lab{font-weight:800;color:var(--violet);font-size:14px}.kin-sub{font-size:14px;color:var(--sub)}.kin-sub .kin-lab{color:var(--sub)}
+  /* ===== 最後の悪あがき（app/agaki.js） ===== */
+  .aga .aga-src{font-size:12.5px;margin-top:-2px}
+  .aga-hot{background:var(--amber2);border-radius:7px;padding:1px 8px;font-size:12px}
+  .aga-me{font-size:12px;font-weight:700}
+  .aga-timer{font-variant-numeric:tabular-nums;font-weight:700}
+  .aga-timer.soon{color:var(--warn)} .aga-timer.over{color:var(--ng)}
+  .flash.aga-card{align-items:stretch;text-align:left;justify-content:flex-start;min-height:200px;gap:4px}
+  .aga-fact{font-size:18px;line-height:1.85;margin:4px 0}
+  .aga-hide{background:var(--ng);color:transparent;border-radius:4px;padding:0 3px;user-select:none;-webkit-user-select:none}
+  .aga-show{color:var(--ng);font-weight:800;border-bottom:2px solid currentColor}
+  .aga-key{font-weight:800;color:var(--ok)}
+  .aga-trap{font-size:16px;line-height:1.75;padding:8px 12px;border-left:4px solid var(--ng);background:var(--ng2);border-radius:8px;margin:4px 0}
+  .aga-fixed{font-size:16.5px;padding:8px 12px;border-left:4px solid var(--ok);background:var(--ok2);border-radius:8px}
+  .aga-lab{display:block;font-size:12px;font-weight:800;margin-bottom:2px}
+  .aga-li .aga-lab{display:inline;margin-right:6px}
+  .aga-ask{color:var(--sub);font-size:14px;margin:6px 0}
+  .aga-why{color:var(--sub);font-size:13.5px}
+  .aga-stem{font-size:15px;line-height:1.7;color:var(--sub)}
+  .aga-n{font-size:12px;color:var(--sub)}
+  .aga-others{margin-top:12px;border-top:1px dashed var(--line);padding-top:10px;display:grid;gap:6px}
+  .aga-h{font-size:12.5px;font-weight:700;color:var(--sub)}
+  .aga-o{display:grid;grid-template-columns:1.4em 1fr;gap:4px;font-size:14.5px;line-height:1.6;margin:3px 0}
+  .aga-mk{font-weight:800} .aga-o.ng .aga-mk{color:var(--ng)} .aga-o.ok .aga-mk{color:var(--ok)}
+  .grade.aga-grade{grid-template-columns:repeat(2,1fr)}
+  .aga-li{border-bottom:1px solid var(--line);padding:10px 0}
+  .aga-li .aga-fact{font-size:16px;line-height:1.7}
+  .aga-opts select{max-width:100%}
   .kin-site+.kin-site{margin-top:2px}.kin-hd{display:inline-block;font-size:12px;color:var(--sub);border:1px solid var(--line);border-radius:999px;padding:0 8px;margin-right:6px}
   #chartTip{position:absolute;z-index:50;display:none;pointer-events:none;background:var(--card);border:1px solid var(--line);
     border-radius:10px;padding:8px 10px;box-shadow:var(--shadow-lg);font-size:13px;width:max-content;max-width:min(260px,calc(100vw - 16px))}
@@ -532,6 +559,7 @@ body:has(.loopbar) #app{padding-bottom:110px}
 <script src="textbook.js"></script>
 <script src="drill.js"></script>
 <script src="kin.js"></script>
+<script src="agaki.js"></script>
 <script src="print.js"></script>
 <script>
 "use strict";
@@ -763,7 +791,7 @@ if(matchMedia("(hover: hover) and (pointer: fine)").matches){
 async function loadAll(){
   await initStore();
   if(window.SYNC) SYNC.init({get: ()=>store(), put: s=>save(normS(s)),
-    onMerged: ()=>{ if(!session && !wsess && !(window.DRILL && DRILL.active()) && !(window.PRINT && PRINT.active()) && !(window.KIN && KIN.active()) && typeof home==="function") home(); }});
+    onMerged: ()=>{ if(!session && !wsess && !(window.DRILL && DRILL.active()) && !(window.PRINT && PRINT.active()) && !(window.KIN && KIN.active()) && !(window.AGAKI && AGAKI.active()) && typeof home==="function") home(); }});
   srsMigrate();
   const tbReady = window.TEXTBOOK ? TEXTBOOK.load().catch(()=>{}) : Promise.resolve();
   const qs = await cfetch("exam/questions.json");
@@ -1269,7 +1297,7 @@ function ringSvg(pct){ // 正答率の輪
 }
 function barCls(p){ return p===null ? "" : p<50 ? "lo" : p<70 ? "mid" : "hi"; } // 科目の成績バーの色（50%未満・70%未満・それ以上）
 function home(){ if(typeof loopStopTimer==="function") loopStopTimer();
-  session = null; wsess = null; if(window.DRILL) DRILL.reset(); if(window.PRINT) PRINT.reset(); if(window.KIN) KIN.reset();
+  session = null; wsess = null; if(window.DRILL) DRILL.reset(); if(window.PRINT) PRINT.reset(); if(window.KIN) KIN.reset(); if(window.AGAKI) AGAKI.reset();
   const s = store();
   const answered = Object.keys(s.attempts).length;
   const attempts = Object.values(s.attempts).reduce((a,b)=>a+b.length,0);
@@ -1326,6 +1354,7 @@ function home(){ if(typeof loopStopTimer==="function") loopStopTimer();
   </div>
   <div class="sec">暗記・復習</div>
   <div class="tiles">
+    ${window.AGAKI ? AGAKI.tile() : ""}
     <div class="tile c6"><div class="top"><span class="ic">🔁</span><h3>全問正解ループ</h3></div>
       <p>弱点から選んだ問題を、全部正解するまで繰り返す。解いている間にタイマーが進み、時間切れは不正解。正解なら自動で次へ、まちがいは解説を見てから次へ。</p>
       <div class="acts">
