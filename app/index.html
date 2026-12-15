@@ -98,6 +98,11 @@
   .cover{max-width:720px;margin:0 auto}
   .cover-date{display:flex;justify-content:space-between;align-items:baseline;color:var(--sub);font-size:13.5px;margin:4px 2px 10px}
   .cover-date b{color:var(--ink);font-size:18px}
+  .streak{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;font-size:13.5px;margin:0 2px 10px}
+  .streak b{font-size:17px}
+  .streak .days{display:flex;gap:3px}
+  .streak .days i{width:14px;height:14px;border-radius:4px;background:var(--line)}
+  .streak .days i.lv1{background:var(--accent3)}.streak .days i.lv2{background:var(--accent)}.streak .days i.lv3{background:var(--violet)}
   .hometabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:4px;margin:4px 0 14px}
   .hometabs button{font:inherit;font-size:14px;font-weight:600;border:0;border-radius:10px;padding:10px 6px;background:transparent;color:var(--sub);cursor:pointer}
   .hometabs button.on{background:var(--card);color:var(--ink);box-shadow:var(--shadow)}
@@ -1586,6 +1591,7 @@ function todayHtml(){
   const d = daysToExam();
   return `<div class="cover">
     <div class="cover-date">${new Date().toLocaleDateString("ja-JP", {month:"long", day:"numeric", weekday:"short"})}${d > 0 ? `<span>国試まで <b>${d}</b>日</span>` : ""}</div>
+    ${streakHtml()}
     ${routineCard()}
     <div class="sec">このほかの今日の分</div>
     <div class="today">${reviewCard()}${wordTodayCard()}</div>
@@ -1642,6 +1648,24 @@ function buildRoutineSet(n){
   for(const q of [...wrong, ...rest]){ if(list.length >= n) break; take(q); }
   for(const q of [...wrong, ...rest]){ if(list.length >= n) break; if(!usedId.has(q.id)){ usedId.add(q.id); list.push(q); } }   // 類問の制約を外して補充
   return list;
+}
+/* 続けた日数（問題を1問でも解いた日）。学習記録の時刻から数えるだけで、新しく保存・送信するものはない */
+function studyDays(){
+  const days = {};
+  for(const arr of Object.values(store().attempts)) for(const a of arr){ const k = dayStart(a.t); days[k] = (days[k] || 0) + 1; }
+  return days;
+}
+function streakHtml(){
+  const days = studyDays(), today = dayStart(Date.now()), DAYMS = 86400000;
+  if(!Object.keys(days).length) return "";
+  const back = n=>dayStart(today - n * DAYMS + DAYMS / 2);   // n日前（時刻のずれに強いように半日足してから日の始まりへ）
+  let streak = 0, i = days[today] ? 0 : 1;                  // 今日まだでも、昨日まで続いていれば数える
+  while(days[back(i)]){ streak++; i++; }
+  const cells = Array.from({length: 14}, (_, k)=>{ const n = days[back(13 - k)] || 0;
+    const lv = !n ? 0 : n < 10 ? 1 : n < 30 ? 2 : 3;
+    return `<i class="lv${lv}" title="${new Date(back(13 - k)).toLocaleDateString("ja-JP", {month:"numeric", day:"numeric"})} ${n}問"></i>`; }).join("");
+  const msg = streak ? (days[today] ? `🔥 <b>${streak}</b>日連続` : `🔥 <b>${streak}</b>日連続中（今日解くと ${streak + 1}日）`) : "今日から続けよう";
+  return `<div class="streak"><span>${msg}</span><span class="days" aria-label="この2週間に解いた日">${cells}</span></div>`;
 }
 function routineToday(){
   const t0 = dayStart(Date.now()); let n = 0, ok = 0;
