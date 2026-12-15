@@ -115,6 +115,8 @@
   .routine .rt-chip{font:inherit;font-size:12.5px;color:var(--ink);border:1px solid var(--line);background:var(--card);border-radius:999px;padding:2px 10px;cursor:pointer}
   .routine .rt-chip b{font-weight:600;color:var(--sub);font-variant-numeric:tabular-nums}
   .routine .btn.big{font-size:16px;padding:10px 20px}
+  .routine .rt-pace{font-size:13px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin:0 0 10px}
+  .routine .rt-pace.ok{border-color:var(--ok);background:var(--ok2)}
   @media (max-width:560px){ .routine .rt-nums{gap:6px} .routine .rt-nums .stat{padding:8px 6px;font-size:11px} .routine .rt-nums .stat b{font-size:20px} .routine .acts .btn.big{width:100%} }
 
   /* ===== 今日やること ===== */
@@ -1652,6 +1654,13 @@ function pickField(k){   // 今日のタブの分野チップから: その分�
   setHomeTab("pick");
   const c = document.getElementById("rangeCard"); if(c && c.scrollIntoView) c.scrollIntoView({block:"start"});
 }
+/* 国試の1週間前（見直しの週）までに全問へ一度手をつけるには、1日何問か */
+function routinePace(left, todayN){
+  const d = daysToExam() - 7;
+  if(!left || d <= 0) return "";
+  const per = Math.ceil(left / d), done = todayN >= per;
+  return `<div class="rt-pace ${done ? "ok" : ""}">${done ? "✅ 今日のペース達成。" : "📅"} 国試の1週間前までに全問へ手をつけるには <b>1日 ${per}問</b>${done ? "" : `（今日あと ${per - todayN}問）`}</div>`;
+}
 function routinePref(){ const v = +(S.pref.routine || 20); return ROUTINE_N.includes(v) ? v : 20; }
 function startRoutine(n){
   n = n || routinePref();
@@ -1675,6 +1684,7 @@ function routineCard(){
       <div class="stat">手をつけた<b>${pct}<small>%</small></b></div>
       <div class="stat">今日解いた<b>${td.n}<small>問</small></b>${td.n ? `正解 ${td.ok}` : "まだ"}</div>
     </div>
+    ${routinePace(left, td.n)}
     ${left ? `<div class="rt-next"><span class="muted">次に回る分野（タップでその分野だけ解く）:</span>${next}</div>` : ""}
     <div class="acts"><button class="btn primary big" onclick="startRoutine(${n})">今日の${n}問をはじめる</button>
       ${ROUTINE_N.filter(x=>x !== n).map(x=>`<button class="btn" onclick="startRoutine(${x})">${x}問</button>`).join("")}</div>
@@ -1986,6 +1996,7 @@ function renderResult(){
     <div style="margin-top:12px">
       <button class="btn primary" onclick="home()">ホームへ</button>
       ${session.mode==="routine"?`<button class="btn" onclick="startRoutine(${session.list.length})">続けてもう${session.list.length}問</button>`:""}
+      ${wrong && similarOfWrong().length ? `<button class="btn" onclick="startSimilar()" title="同じことを別の選択肢で問うた過去問">間違えた問題の類問（${similarOfWrong().length}問）</button>` : ""}
       ${wrong?`<button class="btn" onclick="retryWrong()">間違いだけ再挑戦</button><button class="btn" onclick="printWrong()">🖨 間違えた問題を印刷</button>`:""}
     </div>
   </div>`;
@@ -2079,6 +2090,18 @@ function renderTrend(){
   bindTips();
 }
 
+function similarOfWrong(){   // 間違えた問題と同じ類問グループ（再出題のバリエーション）のほかの問題
+  const wrong = session.results.filter(r=>!r.ok).map(r=>r.id), seen = new Set(session.results.map(r=>r.id)), out = [];
+  const groups = new Set(wrong.map(id=>similarKey[id]).filter(Boolean));
+  if(!groups.size) return out;
+  for(const q of Q) if(groups.has(similarKey[q.id]) && !seen.has(q.id)){ out.push(q); seen.add(q.id); }
+  return out;
+}
+function startSimilar(){
+  const list = similarOfWrong();
+  if(!list.length) return;
+  session = {list, idx:0, mode:"weak", label:"間違えた問題の類問", results:[], t0:Date.now()}; renderQuestion();
+}
 function retryWrong(){
   const ids = session.results.filter(r=>!r.ok).map(r=>r.id);
   session = {list: ids.map(i=>byId[i]), idx:0, mode:"weak", results:[], t0:Date.now()};
