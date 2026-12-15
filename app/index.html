@@ -1050,7 +1050,7 @@ function buildSankaSet(per){
 }
 function startSanka(per){ session = {list: buildSankaSet(per), idx:0, mode:"sanka", results:[], t0:Date.now()}; renderQuestion(); }
 
-function buildWeakSet(n){
+function buildWeakSet(n, fit){   // fit: 出してよい問題だけ通す関数（制限時間つきのループで、図や長文を外すため）
   const acc = accuracyBySubject();
   // 科目の弱さ（ラプラス平滑化）: (誤答+1)/(回答+2)
   const weak = {};
@@ -1058,7 +1058,7 @@ function buildWeakSet(n){
   const s = store();
   const wrongIds = new Set(Object.entries(s.attempts)
       .filter(([id,arr])=>arr[arr.length-1].ok===0).map(([id])=>id));
-  const scored = Q.map(q=>{
+  const scored = (fit ? Q.filter(fit) : Q).map(q=>{
     let w = weak[q.科目] || 0.5;
     if(wrongIds.has(q.id)) w += 0.8;                    // 直近間違いは最優先
     const days = (Date.now()-lastSeen(q.id))/86400000;
@@ -1404,7 +1404,7 @@ function home(){ if(typeof loopStopTimer==="function") loopStopTimer();
   <div class="tiles">
     ${window.AGAKI ? AGAKI.tile() : ""}
     <div class="tile c6"><div class="top"><span class="ic">🔁</span><h3>全問正解ループ</h3></div>
-      <p>弱点から選んだ問題を、全部正解するまで繰り返す。解いている間にタイマーが進み、時間切れは不正解。正解なら自動で次へ、まちがいは解説を見てから次へ。</p>
+      <p>弱点から選んだ問題を、全部正解するまで繰り返す。解いている間にタイマーが進み、時間切れは不正解。正解なら自動で次へ、まちがいは解説を見てから次へ。図のある問題と、1問の秒数で読み切れない長い文章題は出しません。</p>
       <div class="acts">
         <select id="loopN" aria-label="問題数">${[5,10,20].map(n=>`<option value="${n}" ${n===loopPref().n?"selected":""}>${n}問</option>`).join("")}</select>
         <select id="loopS" aria-label="1問の制限時間">${[10,20,30,60].map(n=>`<option value="${n}" ${n===loopPref().s?"selected":""}>1問 ${n}秒</option>`).join("")}</select>
@@ -1837,10 +1837,16 @@ function loopPref(){
   try{ const v = JSON.parse(localStorage.getItem("ot_loop") || "{}"); return {n: v.n || 10, s: v.s || 10}; }
   catch(e){ return {n: 10, s: 10}; }
 }
+/* 制限時間つきなので、図を読む問題と、秒数のうちに読み切れない長い文章題は出さない。
+   文の長さ = 問題文＋選択肢の文字数。全体の中央値は約90字、実地の事例問題は200字を超えることが多い */
+const LOOP_MAXLEN = {10: 90, 20: 130, 30: 170, 60: 260};
+function hasFigure(q){ const g = q.画像 || {}; return !!(q.画像の有無 === true || (g.別冊 && g.別冊.length) || g.切り抜き); }
+function qTextLen(q){ return (q.問題文 || "").length + (q.選択肢 || []).reduce((a, c)=>a + String(c).length, 0); }
+function loopFit(sec){ const max = LOOP_MAXLEN[sec] || 130; return q=>!hasFigure(q) && qTextLen(q) <= max; }
 function startLoop(){
   const n = +(document.getElementById("loopN")?.value || loopPref().n), sec = +(document.getElementById("loopS")?.value || loopPref().s);
   try{ localStorage.setItem("ot_loop", JSON.stringify({n, s: sec})); }catch(e){}
-  const list = buildWeakSet(n);
+  const list = buildWeakSet(n, loopFit(sec));
   session = {list, idx: 0, mode: "loop", results: [], t0: Date.now(),
              loop: {lap: 1, total: list.length, sec, cleared: 0, miss: {}, streak: {}, answers: 0}};
   loopLabel(); renderQuestion();
