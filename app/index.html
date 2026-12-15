@@ -1393,6 +1393,9 @@ function home(){ if(typeof loopStopTimer==="function") loopStopTimer();
     ${BLUEPRINT && Object.keys(QFIELD).length ? `<div class="tile c1"><div class="top"><span class="ic">🎯</span><h3>予想模試</h3></div>
       <p>過去12回の「何番に何の分野が出たか」の設計図どおりに並べる本番型。各番号には同じ区分の過去問から、まだ解いていない問題・間違えた問題を優先して入れる。</p>
       <div class="acts"><button class="btn primary" onclick="startYosou(2)">本番型 200問</button><button class="btn" onclick="startYosou(1)">午前だけ 100問</button></div></div>` : ""}
+    <div class="tile c3"><div class="top"><span class="ic">🧩</span><h3>組み替え模試</h3></div>
+      <p>過去問の選択肢の○×を組み替えた新しい5択。誤答の型（同じ仲間の別物・向きが反対・音が似ている・数値のずれ・時期の取り違え）で難しさを選ぶ。</p>
+      <div class="acts"><a class="btn primary" href="genmock.html">はじめる</a></div></div>
     <div class="tile c1"><div class="top"><span class="ic">📝</span><h3>オリジナル模試</h3></div>
       <p>直近4回の科目バランスで編成。実地3点換算で合格ラインを判定。</p>
       <div class="acts"><button class="btn primary" onclick="startMock(200)">本試験型 200問</button><button class="btn" onclick="startMock(100)">100問</button><button class="btn" onclick="startMock(50)">50問</button></div></div>
