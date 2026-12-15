@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.png">
+<title>組み替え模試（誤答の型で難しさを選ぶ）</title>
+<!-- 過去問の選択肢を1文にした○×（exam/maru.json）を組み替えて、新しい5択を作る。
+     正誤は公式正答にもとづく文だけを使い、×の文には誤答の型（exam/genmock.json）が付いている。
+     誤答の型: ①同じ仲間の別物 ②向きが反対 ③音が似ている ④数値・段階のずれ ⑤時期の取り違え（2026-12-16 ユーザー決定）
+     並び: 予想模試と同じ設計図（exam/blueprint.json）の、番号ごとの分野の出方に合わせる -->
+<style>
+  :root{
+    --surface:#fcfcfb; --ink:#1d2433; --ink2:#5b6577; --muted:#8a93a6;
+    --line:#e3e7ef; --card:#ffffff; --accent:#2a78d6; --ok:#1baf7a; --ng:#d9534f; --warn:#eda100;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --surface:#1a1a19; --ink:#e8ecf4; --ink2:#9aa5b8; --muted:#6d7789;
+      --line:#2c3547; --card:#20242e; --accent:#3987e5; --ok:#199e70; --ng:#e0605b; --warn:#c98500;
+    }
+  }
+  :root[data-theme="dark"]{
+    --surface:#1a1a19; --ink:#e8ecf4; --ink2:#9aa5b8; --muted:#6d7789;
+    --line:#2c3547; --card:#20242e; --accent:#3987e5; --ok:#199e70; --ng:#e0605b; --warn:#c98500;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--surface);color:var(--ink);
+       font-family:"Hiragino Kaku Gothic ProN","Yu Gothic UI","Meiryo",sans-serif;padding:0 14px 60px;line-height:1.6}
+  header{max-width:760px;margin:0 auto;padding:12px 0;display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+  h1{font-size:17px;margin:0}
+  a{color:var(--accent);text-decoration:none}
+  main{max-width:760px;margin:0 auto}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:10px 0}
+  .hint{color:var(--ink2);font-size:13px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+  .lab{font-size:13px;color:var(--ink2);min-width:4.5em}
+  .seg button,.btn{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;
+       padding:7px 14px;font-size:14px;cursor:pointer}
+  .seg button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  select{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 8px;color:var(--ink);font-size:14px;max-width:100%}
+  .qno{font-size:12.5px;color:var(--ink2)}
+  .stem{font-weight:600;margin:6px 0 10px}
+  .ch{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--surface);color:var(--ink);
+       border-radius:10px;padding:10px 12px;margin:6px 0;font-size:15px;cursor:pointer}
+  .ch.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
+  .ch b{color:var(--ink2);margin-right:6px}
+  .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin:6px 0}
+  .bar i{display:block;height:100%;background:var(--accent)}
+  .rv{border-top:1px solid var(--line);padding:10px 0}
+  .rc{font-size:14px;margin:4px 0;padding-left:1.6em;text-indent:-1.6em}
+  .rc .mk{display:inline-block;width:1.4em;text-indent:0;font-weight:700}
+  .o{color:var(--ok)} .x{color:var(--ng)}
+  .fix{color:var(--ink2);font-size:13px;display:block;padding-left:0}
+  .ty{display:inline-block;font-size:11.5px;border:1px solid var(--line);border-radius:999px;padding:0 8px;margin-left:6px;color:var(--ink2);text-indent:0}
+  .ty.hit{border-color:var(--ng);color:var(--ng)}
+  .src{font-size:12px;color:var(--muted)}
+  table{border-collapse:collapse;width:100%;font-size:14px}
+  td,th{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left}
+  th{color:var(--ink2);font-weight:600;font-size:12.5px}
+  .big{font-size:28px;font-weight:700}
+</style>
+</head>
+<body>
+<header><h1>🧩 組み替え模試</h1><a href="index.html">← ホームへ</a></header>
+<main id="app"><div class="card">読み込み中…</div></main>
+
+<script src="content.js"></script>
+<script>
+"use strict";
+let MARU = {}, GEN = null, BP = null;
+const TYPES = ["その他", "同じ仲間の別物", "向きが反対", "音が似ている", "数値・段階のずれ", "時期の取り違え"];
+const TNUM = ["", "①", "②", "③", "④", "⑤"];
+const LEVELS = {1: "やさしい", 2: "ふつう", 3: "むずかしい"};
+const LS = "ot-genmock-v1";   // 組み替え模試の記録（過去問の学習記録とは別に置く）
+let opt = {n: 20, lv: 2, g: "", weak: true};
+let EXAM = null;              // {items, i, ans:[[番号...]], lv, t}
+
+function hist(){ try{ return JSON.parse(localStorage.getItem(LS) || "[]"); }catch(e){ return []; } }
+function saveHist(h){ try{ localStorage.setItem(LS, JSON.stringify(h.slice(-50))); }catch(e){} }
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function qname(id){ const [k, s, n] = id.split("-"); return `第${k}回${s === "am" ? "午前" : "午後"}${+n}`; }
+function rnd(a){ return a[Math.floor(Math.random() * a.length)]; }
+function wpick(pairs){ // [[値, 重み]...]
+  const t = pairs.reduce((s, p) => s + p[1], 0); let r = Math.random() * t;
+  for(const p of pairs){ if((r -= p[1]) <= 0) return p[0]; }
+  return pairs.length ? pairs[pairs.length - 1][0] : null;
+}
+function shuffle(a){ for(let i = a.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+async function load(){
+  try{
+    [MARU, GEN, BP] = await Promise.all([cfetch("exam/maru.json"), cfetch("exam/genmock.json"), cfetch("exam/blueprint.json")]);
+    buildPool();
+    setup();
+  }catch(e){
+    document.getElementById("app").innerHTML = `<div class="card">データを読めませんでした（${esc(e.message)}）。電波のあるところで開き直してください。</div>`;
+  }
+}
+
+// 文の一覧: {k:"qid#c", q, c, ok, ty, f, g:[], w:[], s, fix}
+let POOL = [];
+function buildPool(){
+  POOL = [];
+  for(const [q, v] of Object.entries(GEN.q)){
+    for(const [c, x] of Object.entries(v.x)){
+      const it = (MARU[q] || {})[c]; if(!it) continue;
+      POOL.push({k: q + "#" + c, q, c, ok: x === "o", ty: x === "o" ? -1 : x, f: v.f, g: v.g, w: v.w, s: it["文"], fix: it["直した文"] || ""});
+    }
+  }
+}
+function bigr(s){ const t = s.replace(/[\s、。・（）()]/g, ""); const b = new Set(); for(let i = 0; i < t.length - 1; i++) b.add(t.slice(i, i + 2)); return b; }
+function similar(a, b){ // ほぼ同じ文を1問に並べない
+  if(a.includes(b) || b.includes(a)) return true;
+  const A = bigr(a), B = bigr(b); let n = 0; for(const x of A) if(B.has(x)) n++;
+  return n / Math.max(1, Math.min(A.size, B.size)) > 0.7;
+}
+function rel(a, b){ // 話題の近さ: 同じ問題 > 主題語が重なる > 同じ疾患群
+  let r = 0;
+  if(a.q === b.q) r += 3;
+  if(a.w.some(w => b.w.includes(w))) r += 2;
+  if(a.g.some(g => b.g.includes(g))) r += 1;
+  return r;
+}
+function weakTypes(){ // 前回までに引っかかった型を、むずかしいで多めに出す
+  const w = [0, 1, 1, 1, 1, 1];
+  if(!opt.weak) return w;
+  for(const h of hist()) for(let t = 1; t <= 5; t++) w[t] += (h.miss && h.miss[t] || 0) * 0.5;
+  return w;
+}
+
+// 1問を作る。scope: 文のしぼり込み（分野か疾患群）
+function makeItem(scope, lv, used){
+  const inScope = p => scope.g != null ? p.g.includes(scope.g) : p.f === scope.f;
+  const cand = POOL.filter(p => inScope(p) && !used.has(p.k));
+  const O = cand.filter(p => p.ok), X = cand.filter(p => !p.ok);
+  if(O.length < 2 || X.length < 4) return null;
+  // 形: 1つ正しい / 2つ選べ / 誤っているのは
+  const form = lv === 1 ? "one" : wpick([["one", 6], ["two", lv === 3 ? 2 : 1], ["neg", lv === 3 ? 2 : 1]]);
+  const seed = rnd(form === "neg" ? X : O);
+  const picked = [seed];
+  const tw = weakTypes();
+  function take(list, k, score){
+    for(let n = 0; n < k; n++){
+      const ok = list.filter(p => !picked.includes(p) && !picked.some(x => similar(x.s, p.s)) && picked.filter(x => x.q === p.q).length < 2);
+      if(!ok.length) return false;
+      const scored = ok.map(p => [p, Math.max(0.05, score(p))]);
+      picked.push(wpick(scored));
+    }
+    return true;
+  }
+  // 誤答（×の文）の選び方が難しさ: やさしい=話題の遠い①・その他 / ふつう=同じ話題 / むずかしい=同じ話題の②〜⑤
+  const xScore = p => {
+    const r = rel(seed, p);
+    if(lv === 1) return (r === 0 ? 3 : 0.3) * (p.ty <= 1 ? 2 : 1);
+    if(lv === 2) return 1 + r * 2;
+    return (r ? 1 + r * 2 : 0.1) * (p.ty >= 2 ? 3 * tw[p.ty] : 1);   // 話題が近いことを先に。そのうえで②〜⑤を多めに
+  };
+  const oScore = p => 1 + rel(seed, p) * 2;
+  let ok;
+  if(form === "one") ok = take(X, 4, xScore);
+  else if(form === "two") ok = take(O, 1, oScore) && take(X, 3, xScore);
+  else ok = take(O, 4, oScore);
+  if(!ok) return null;
+  picked.forEach(p => used.add(p.k));
+  const ch = shuffle(picked.slice());
+  // 問いの見出し: 5文が同じ疾患群ならその名前、ちがえば分野名
+  const gs = ch.map(p => p.g).reduce((a, g) => a.filter(x => g.includes(x)));
+  const label = scope.g != null ? GEN["疾患群"][scope.g] : (gs.length ? GEN["疾患群"][gs[0]] : scope.f);
+  const stem = form === "neg" ? `${label}について誤っているのはどれか。` : form === "two" ? `${label}について正しいのはどれか。2つ選べ。` : `${label}について正しいのはどれか。`;
+  const ans = ch.map((p, i) => (form === "neg" ? !p.ok : p.ok) ? i + 1 : 0).filter(x => x);
+  return {stem, ch, ans, form, need: form === "two" ? 2 : 1, label};
+}
+
+// 並び: 予想模試と同じ設計図の、番号ごとの分野の出方から分野を選ぶ
+function positions(n){
+  const all = Array.from({length: 100}, (_, i) => i + 1);
+  if(n >= 100) return all;
+  const out = []; for(let i = 0; i < n; i++) out.push(all[Math.floor((i + 0.5) * 100 / n)]);
+  return out;
+}
+function build(){
+  const used = new Set(), items = [];
+  const pos = positions(opt.n);
+  for(const p of pos){
+    let it = null;
+    for(let tries = 0; tries < 6 && !it; tries++){
+      let scope;
+      if(opt.g !== "") scope = {g: +opt.g};
+      else{
+        const dist = (BP["番号"] || {})[String(p)] || {};
+        const f = wpick(Object.entries(dist)) || rnd(POOL).f;
+        scope = {f};
+      }
+      it = makeItem(scope, opt.lv, used);
+    }
+    if(it){ it.pos = p; items.push(it); }
+  }
+  return items;
+}
+
+function seg(name, vals, cur){
+  return `<span class="seg">${vals.map(([v, l]) => `<button class="${v === cur ? "on" : ""}" onclick="setOpt('${name}', ${JSON.stringify(v).replace(/"/g, "'")})">${l}</button>`).join(" ")}</span>`;
+}
+function setOpt(k, v){ opt[k] = v; setup(); }
+function setup(){
+  const h = hist(), last = h.slice(-5).reverse();
+  const miss = [0, 0, 0, 0, 0, 0]; h.forEach(r => { for(let t = 0; t <= 5; t++) miss[t] += (r.miss && r.miss[t]) || 0; });
+  document.getElementById("app").innerHTML = `
+  <div class="card">
+    <p class="hint" style="margin-top:0">過去問（第50〜61回）の選択肢を1文にした○×を組み替えて、新しい5択を作ります。どの文の正誤も公式正答にもとづきます。並びは予想模試と同じく、本番の番号ごとの分野の出方に合わせます。</p>
+    <div class="row"><span class="lab">問題数</span>${seg("n", [[20, "20問"], [50, "50問"], [100, "100問"]], opt.n)}</div>
+    <div class="row"><span class="lab">難しさ</span>${seg("lv", [[1, "やさしい"], [2, "ふつう"], [3, "むずかしい"]], opt.lv)}</div>
+    <p class="hint">やさしい: 話題の遠い誤答 / ふつう: 同じ話題の誤答、2つ選べ・誤っているのはも混ざる / むずかしい: 同じ話題で②向きが反対 ③音が似ている ④数値・段階のずれ ⑤時期の取り違え の誤答を多めに</p>
+    <div class="row"><span class="lab">範囲</span><select onchange="opt.g=this.value">
+      <option value="">本番の並び（全分野）</option>
+      ${GEN["疾患群"].map((g, i) => `<option value="${i}" ${String(i) === opt.g ? "selected" : ""}>${esc(g)}だけ</option>`).join("")}
+    </select></div>
+    <div class="row"><label class="hint"><input type="checkbox" ${opt.weak ? "checked" : ""} onchange="opt.weak=this.checked"> 前に引っかかった誤答の型を多めに出す（むずかしい）</label></div>
+    <div class="row"><button class="btn primary" onclick="start()">はじめる</button></div>
+  </div>
+  ${last.length ? `<div class="card"><b>これまでの記録</b>
+    <table><tr><th>日時</th><th>難しさ</th><th>正答</th></tr>
+    ${last.map(r => `<tr><td>${new Date(r.t).toLocaleString("ja-JP", {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"})}</td><td>${LEVELS[r.lv]}</td><td>${r.ok}/${r.n}</td></tr>`).join("")}</table>
+    <p class="hint">引っかかった誤答の型（合計）: ${[1, 2, 3, 4, 5].map(t => `${TNUM[t]}${TYPES[t]} ${miss[t]}`).join("、")}</p></div>` : ""}`;
+}
+function start(){
+  const items = build();
+  if(!items.length){ alert("この条件では問題を作れませんでした。範囲を広げてください。"); return; }
+  EXAM = {items, i: 0, ans: items.map(() => []), lv: opt.lv, t: Date.now()};
+  show();
+}
+function show(){
+  const E = EXAM, it = E.items[E.i], a = E.ans[E.i];
+  document.getElementById("app").innerHTML = `<div class="card">
+    <div class="qno">${E.i + 1} / ${E.items.length}　（本番の${it.pos}番に相当）</div>
+    <div class="bar"><i style="width:${(E.i / E.items.length) * 100}%"></i></div>
+    <div class="stem">${esc(it.stem)}</div>
+    ${it.ch.map((p, j) => `<button class="ch ${a.includes(j + 1) ? "sel" : ""}" onclick="pick(${j + 1})"><b>${j + 1}.</b>${esc(p.s)}</button>`).join("")}
+    <div class="row" style="justify-content:space-between">
+      <button class="btn" onclick="go(-1)" ${E.i ? "" : "disabled"}>← 前</button>
+      ${E.i < E.items.length - 1 ? `<button class="btn primary" onclick="go(1)">次 →</button>` : `<button class="btn primary" onclick="finish()">採点する</button>`}
+    </div></div>
+    <p class="hint" style="text-align:center"><a href="#" onclick="if(confirm('やめますか？（記録は残りません）'))setup();return false">やめる</a></p>`;
+}
+function pick(n){
+  const it = EXAM.items[EXAM.i], a = EXAM.ans[EXAM.i];
+  const k = a.indexOf(n);
+  if(k >= 0) a.splice(k, 1); else{ a.push(n); while(a.length > it.need) a.shift(); }
+  show();
+}
+function go(d){ EXAM.i = Math.max(0, Math.min(EXAM.items.length - 1, EXAM.i + d)); show(); }
+function finish(){
+  const E = EXAM; let ok = 0; const miss = [0, 0, 0, 0, 0, 0];
+  E.items.forEach((it, i) => {
+    const a = E.ans[i].slice().sort(), good = a.length === it.ans.length && a.every((x, j) => x === it.ans[j]);
+    it.good = good; if(good) ok++;
+    // 引っかかった型: 選んでしまった誤答の文の型（「誤っているのは」では、正しい文を選んだので数えない）
+    if(it.form !== "neg") for(const n of E.ans[i]){ const p = it.ch[n - 1]; if(!p.ok) miss[p.ty]++; }
+  });
+  const h = hist(); h.push({t: E.t, n: E.items.length, ok, lv: E.lv, miss}); saveHist(h);
+  const pct = Math.round(ok / E.items.length * 100);
+  document.getElementById("app").innerHTML = `<div class="card">
+    <div class="big">${ok} / ${E.items.length}（${pct}%）</div>
+    <p class="hint">${LEVELS[E.lv]}。本番の合格ラインの目安は6割です。</p>
+    <p><b>引っかかった誤答の型</b><br>${[1, 2, 3, 4, 5, 0].filter(t => miss[t]).map(t => `${TNUM[t]}${TYPES[t]}: ${miss[t]}回`).join("<br>") || "なし"}</p>
+    <div class="row"><button class="btn primary" onclick="start()">同じ条件でもう一度</button><button class="btn" onclick="setup()">条件を変える</button></div>
+  </div>
+  <div class="card"><b>見直し</b>${E.items.map((it, i) => `<div class="rv">
+    <div class="qno">${i + 1}. ${it.good ? `<span class="o">正解</span>` : `<span class="x">不正解</span>`}　あなたの答え: ${E.ans[i].join(", ") || "なし"} ／ 正答: ${it.ans.join(", ")}</div>
+    <div class="stem">${esc(it.stem)}</div>
+    ${it.ch.map((p, j) => `<div class="rc"><span class="mk ${p.ok ? "o" : "x"}">${p.ok ? "○" : "×"}</span>${j + 1}. ${esc(p.s)}${!p.ok ? `<span class="ty ${E.ans[i].includes(j + 1) && it.form !== "neg" ? "hit" : ""}">${TNUM[p.ty]}${TYPES[p.ty]}</span>` : ""}
+      ${!p.ok && p.fix ? `<span class="fix">→ ${esc(p.fix)}</span>` : ""}<span class="src">（${qname(p.q)}の${p.c}）</span></div>`).join("")}
+  </div>`).join("")}</div>`;
+  window.scrollTo(0, 0);
+}
+load();
+</script>
+</body>
+</html>
