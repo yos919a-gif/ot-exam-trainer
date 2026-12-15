@@ -112,7 +112,7 @@
   .routine .rt-nums .stat{background:var(--card)}
   .routine .rt-nums small{font-size:13px;font-weight:500;color:var(--sub);margin-left:2px}
   .routine .rt-next{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;margin-bottom:12px}
-  .routine .rt-chip{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:2px 10px}
+  .routine .rt-chip{font:inherit;font-size:12.5px;color:var(--ink);border:1px solid var(--line);background:var(--card);border-radius:999px;padding:2px 10px;cursor:pointer}
   .routine .rt-chip b{font-weight:600;color:var(--sub);font-variant-numeric:tabular-nums}
   .routine .btn.big{font-size:16px;padding:10px 20px}
   @media (max-width:560px){ .routine .rt-nums{gap:6px} .routine .rt-nums .stat{padding:8px 6px;font-size:11px} .routine .rt-nums .stat b{font-size:20px} .routine .acts .btn.big{width:100%} }
@@ -201,6 +201,12 @@
   table{border-collapse:collapse;width:100%;font-size:14px}
   td,th{border-bottom:1px solid var(--line);padding:8px 8px;text-align:left}
   .ok{color:var(--ok)} .ng{color:var(--ng)} .warn{color:var(--warn)}
+  .rmore{margin:2px 0 4px}.rmore summary{font-size:13px;color:var(--sub);cursor:pointer}
+  .rmore-n{margin-left:8px;color:var(--accent);font-weight:600}
+  .rchips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 2px;font-size:12.5px}
+  .rchip{font:inherit;font-size:12.5px;border:1px solid var(--accent3);background:var(--accent2);color:var(--ink);border-radius:999px;padding:3px 10px;cursor:pointer}
+  .rchip b{color:var(--sub);margin-left:2px}
+  .rhint{flex:1 0 100%;color:var(--ng);font-size:12.5px}
   .pill{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:2px 10px;color:var(--sub);background:var(--card)}
   #micBox{border:1px dashed var(--line);border-radius:12px;padding:12px;min-height:72px;color:var(--sub)}
   #micBox.rec{border-color:var(--ng)}
@@ -1069,13 +1075,15 @@ const EXAM_DATE = new Date(2027, 1, 21);   // 第62回 国家試験（2027-02-21
 function daysToExam(){ const t = new Date(); t.setHours(0,0,0,0); return Math.ceil((EXAM_DATE - t)/86400000); }
 function rangePref(){ return Object.assign({}, RANGE_DEF, S.pref.range||{}); }
 function buildRangeSet(p){
-  const subs = p.sub==="all" ? null : new Set(fdSubjects(p.sub));                       // 分野（科目のまとまり）か科目
+  const qf = p.sub.startsWith("qf:") ? p.sub.slice(3) : null;                            // 国試の分野（今日の問題と同じ区分）
+  const subs = p.sub==="all" || qf ? null : new Set(fdSubjects(p.sub));                  // 分野（科目のまとまり）か科目
   const dis  = p.dis==="all" ? null : new Set((DISEASES.find(x=>x.name===p.dis)||{ids:[]}).ids);
   const ev   = p.ev==="0" ? null : p.ev==="1" ? ASSESS_IDS : new Set((ASSESS.find(x=>x.name===p.ev)||{ids:[]}).ids);
   let list = Q.filter(q=>
     (p.kai==="all" || q.回===+p.kai) &&
     (p.ku==="all" || q.区分===p.ku) &&
     (!subs || subs.has(q.科目)) &&
+    (!qf || routineKey(q)===qf) &&
     (!dis || dis.has(q.id)) &&
     (!ev || ev.has(q.id)) &&
     (p.kind==="all" || (p.kind==="jitsu") === isJitsuchi(q)));
@@ -1090,28 +1098,45 @@ function buildRangeSet(p){
   if(p.limit!=="all") list = list.slice(0, +p.limit);
   return p.order==="pick" ? list.sort(byNum) : list;     // pick: ランダムに選んで番号順（模試と同じ出し方）
 }
+const RANGE_MORE = ["dis","ev","kai","ku","kind","order"];   // 「もっと絞る」に入れる条件
+function rangeOptLabel(k, v){   // 条件のチップに出す名前
+  if(k==="sub") return v.startsWith("qf:") ? routineFieldName(v.slice(3)) : v;
+  if(k==="ev") return v==="1" ? "評価の問題" : v;
+  if(k==="kai") return `第${v}回`;
+  if(k==="kind") return v==="jitsu" ? "実地問題" : "一般問題";
+  if(k==="target") return {new:"まだ解いていない", wrong:"前回間違えた", mark:"しおり", note:"メモあり"}[v] || v;
+  if(k==="order") return {num:"番号順", rand:"ランダム順"}[v] || v;
+  return v;
+}
 function rangeForm(){
   const p = rangePref();
   const opt = (v, label, cur)=>`<option value="${esc(v)}" ${String(cur)===String(v)?"selected":""}>${esc(label)}</option>`;
   const sel = (key, body)=>`<select data-k="${key}" onchange="rangeChanged()">${body}</select>`;
   const list = (key, opts)=>sel(key, opts.map(o=>opt(o[0],o[1],p[key])).join(""));
+  const axes = Object.keys(FIELD_AXES).map(ax=>`<optgroup label="国試の分野（${ax}）">${FIELD_AXES[ax].map(f=>opt(`qf:${ax}|${f}`, f, p.sub)).join("")}</optgroup>`).join("");
   const subOpts = opt("all","すべて",p.sub)
-    + `<optgroup label="分野">${FIELDS.map(f=>opt(f[0],f[0],p.sub)).join("")}</optgroup>`
-    + `<optgroup label="科目">${SUBJECTS.map(k=>opt(k,k,p.sub)).join("")}</optgroup>`;
+    + `<optgroup label="分野のまとまり">${FIELDS.map(f=>opt(f[0],f[0],p.sub)).join("")}</optgroup>`
+    + `<optgroup label="科目">${SUBJECTS.map(k=>opt(k,k,p.sub)).join("")}</optgroup>`
+    + (Object.keys(QFIELD).length ? axes : "");
   const disOpts = opt("all","すべて",p.dis) + DISEASES.map(g=>opt(g.name,`${g.name}（${g.ids.length}）`,p.dis)).join("");
   const evOpts = opt("0","問わない",p.ev) + opt("1",`評価の問題すべて（${ASSESS_IDS.size}）`,p.ev)
     + `<optgroup label="評価法（出題数順）">${ASSESS.map(t=>opt(t.name,`${t.name}（${t.ids.length}）`,p.ev)).join("")}</optgroup>`;
+  const more = RANGE_MORE.filter(k=>String(p[k])!==String(RANGE_DEF[k])).length;
   return `<div class="fields">
     <label>分野・科目${sel("sub", subOpts)}</label>
+    <label>どの問題から${list("target", [["all","すべて"],["new","まだ解いていない"],["wrong","前回間違えた"],["mark","しおり"],["note","メモあり"]])}</label>
+    <label>問題数${list("limit", [["10","10問"],["20","20問"],["50","50問"],["100","100問"],["all","該当するすべて"]])}</label>
+  </div>
+  <details class="opts rmore" ${more?"open":""}><summary>もっと絞る（疾患・評価・回・午前午後・実地・順番）<span class="rmore-n" id="rangeMoreN">${more?`${more}つ選択中`:""}</span></summary>
+  <div class="fields">
     <label>疾患${sel("dis", disOpts)}</label>
     <label>評価${sel("ev", evOpts)}</label>
     <label>回${list("kai", [["all","すべての回"], ...KAI.map(k=>[k,`第${k}回`])])}</label>
     <label>午前・午後${list("ku", [["all","両方"],["午前","午前"],["午後","午後"]])}</label>
     <label>問題の種類${list("kind", [["all","すべて"],["jitsu","実地問題（3点）"],["ippan","一般問題"]])}</label>
-    <label>対象${list("target", [["all","すべて"],["new","まだ解いていない"],["wrong","前回間違えた"],["mark","しおり"],["note","メモあり"]])}</label>
     <label>順番${list("order", [["pick","ランダムに選んで番号順"],["num","問題番号順（先頭から）"],["rand","ランダム"]])}</label>
-    <label>問題数${list("limit", [["20","20問"],["50","50問"],["100","100問"],["all","該当するすべて"]])}</label>
-  </div>`;
+  </div></details>
+  <div class="rchips" id="rangeChips"></div>`;
 }
 function readRangeForm(){
   const p = {};
@@ -1121,10 +1146,23 @@ function readRangeForm(){
 function rangeChanged(init){
   const p = readRangeForm();
   if(!init){ S.pref.range = p; save(S); }
-  const n = buildRangeSet(p).length;
-  document.getElementById("rangeCount").textContent = `該当 ${n}問`;
-  document.getElementById("rangeStart").disabled = !n;
+  const all = buildRangeSet(Object.assign({}, p, {limit:"all", order:"num"})).length;   // 条件に合う問題の数
+  const n = p.limit==="all" ? all : Math.min(all, +p.limit);                              // 実際に出す数
+  document.getElementById("rangeCount").textContent = !all ? "該当なし" : n < all ? `該当 ${all}問から ${n}問` : `該当 ${all}問`;
+  const st = document.getElementById("rangeStart");
+  st.disabled = !n; st.textContent = n ? `${n}問を解く` : "この条件で解く";
   document.getElementById("rangePrint").disabled = !n;
+  const more = RANGE_MORE.filter(k=>String(p[k])!==String(RANGE_DEF[k])).length;
+  const mn = document.getElementById("rangeMoreN"); if(mn) mn.textContent = more ? `${more}つ選択中` : "";
+  const on = ["sub","target","dis","ev","kai","ku","kind","order"].filter(k=>String(p[k])!==String(RANGE_DEF[k]));
+  const chips = on.map(k=>`<button type="button" class="rchip" onclick="rangeClear('${k}')" aria-label="${esc(rangeOptLabel(k, p[k]))}を外す">${esc(rangeOptLabel(k, p[k]))} <b aria-hidden="true">×</b></button>`).join("");
+  document.getElementById("rangeChips").innerHTML = on.length
+    ? `<span class="muted">選んだ条件:</span>${chips}${on.length > 1 ? `<button type="button" class="btn small" onclick="rangeClear()">すべて外す</button>` : ""}${all ? "" : `<div class="rhint">この組み合わせに合う問題はありません。× で条件を外してみてください。</div>`}`
+    : `<span class="muted">条件なし（全${Q.length}問から）</span>`;
+}
+function rangeClear(k){   // 条件を1つ（k なしなら全部）外す。問題数はそのまま
+  document.querySelectorAll("#rangeCard select").forEach(s=>{ if(s.dataset.k!=="limit" && (!k || s.dataset.k===k)) s.value = RANGE_DEF[s.dataset.k]; });
+  rangeChanged();
 }
 function rangeLabel(p){
   return [p.kai!=="all" ? `第${p.kai}回` : "", p.ku!=="all" ? p.ku : "", p.sub!=="all" ? p.sub : "", p.dis!=="all" ? p.dis : "",
@@ -1335,6 +1373,14 @@ function home(){ if(typeof loopStopTimer==="function") loopStopTimer();
   }).join("");
   const login = window.SYNC && SYNC.status().on && SYNC.status().needLogin ? `<div class="card" style="padding:12px 16px;margin:12px 0">☁ 同期のログインが切れています。<button class="btn small primary" onclick="SYNC.signIn().then(()=>home()).catch(e=>alert('ログインできませんでした: '+e.message))">もう一度ログインして同期</button></div>` : "";
   const body = homeView === "pick" ? `
+  <div class="sec">条件を選んで解く</div>
+  <div class="tiles">
+    <div class="tile c5 wide" id="rangeCard"><div class="top"><span class="ic">🏥</span><h3>分野・科目・疾患から</h3>
+        <span style="margin-left:auto"><button class="btn small" onclick="renderDzTable()">疾患×評価の対応表</button><button class="btn small" onclick="renderDzAdl()">疾患×ADL のまとめ</button><button class="btn small" onclick="renderSummaryNotes()">まとめノート</button></span></div>
+      <p>分野や科目を選んで解く。疾患・評価・回などは「もっと絞る」から。疾患と評価は問題文の語で自動分類しています。</p>
+      ${rangeForm()}
+      <div class="acts"><button class="btn primary" id="rangeStart" onclick="startRange()">この条件で解く</button><button class="btn" id="rangePrint" onclick="printRange()">🖨 印刷・PDF</button><span class="pill" id="rangeCount"></span></div></div>
+  </div>
   <div class="sec">模試・演習 <span style="margin-left:auto"><button class="btn small ${lookupOn()?"primary":""}" onclick="toggleLookup()" title="オンにすると、解答する前から問題文・選択肢の用語に下線が出て、タップで意味を見られます">📖 用語を見ながら解く: ${lookupOn()?"オン":"オフ"}</button></span></div>
   <div class="tiles">
     ${BLUEPRINT && Object.keys(QFIELD).length ? `<div class="tile c1"><div class="top"><span class="ic">🎯</span><h3>予想模試</h3></div>
@@ -1353,11 +1399,6 @@ function home(){ if(typeof loopStopTimer==="function") loopStopTimer();
       <p>午前・午後の第1問目（実地3点）はほぼ ROM か MMT。上の段は第50〜61回の過去問、下の段は入力して答えるドリル（ROMは2022年改訂の表の全範囲、MMTは過去問の図を正しい図と誤りの図に分けて）。</p>
       <div class="acts"><button class="btn primary" onclick="startRomMmt('rom')">ROM（${romMmtList("rom").length}問）</button><button class="btn primary" onclick="startRomMmt('mmt')">MMT（${romMmtList("mmt").length}問）</button><button class="btn" onclick="startRomMmt('all')">両方（${romMmtList("all").length}問）</button><button class="btn" onclick="startRomMmt('q1')">問1だけ（${romMmtList("q1").length}問）</button></div>
       <div class="acts" style="margin-top:8px"><span class="muted" style="margin:0 6px 0 0">全範囲：</span><button class="btn primary" onclick="DRILL.start('rom')">ROM 全範囲ドリル</button><button class="btn primary" onclick="DRILL.start('mmtok')">MMT 正しい図（15）</button><button class="btn" onclick="DRILL.start('mmtng')">MMT 間違い探し（30）</button></div></div>
-    <div class="tile c5 wide" id="rangeCard"><div class="top"><span class="ic">🏥</span><h3>条件を選んで解く</h3>
-        <span style="margin-left:auto"><button class="btn small" onclick="renderDzTable()">疾患×評価の対応表</button><button class="btn small" onclick="renderDzAdl()">疾患×ADL のまとめ</button><button class="btn small" onclick="renderSummaryNotes()">まとめノート</button></span></div>
-      <p>分野・疾患・評価・回・問題の種類を組み合わせて出題。何も選ばなければ全問から。疾患と評価は問題文の語で自動分類しています。</p>
-      ${rangeForm()}
-      <div class="acts"><button class="btn primary" id="rangeStart" onclick="startRange()">この条件で解く</button><button class="btn" id="rangePrint" onclick="printRange()">🖨 印刷・PDF</button><span class="pill" id="rangeCount"></span></div></div>
   </div>
   <div class="sec">暗記・復習</div>
   <div class="tiles">
@@ -1605,6 +1646,12 @@ function routineToday(){
   for(const arr of Object.values(store().attempts)) for(const a of arr) if(a.m === "routine" && a.t >= t0){ n++; ok += a.ok; }
   return {n, ok};
 }
+function pickField(k){   // 今日のタブの分野チップから: その分野のまだ解いていない問題を「条件を選んで解く」に入れて開く
+  const sub = k.startsWith("科目|") ? k.slice(3) : "qf:" + k;
+  S.pref.range = Object.assign({}, RANGE_DEF, {sub, target:"new", limit: String(rangePref().limit)}); save(S);
+  setHomeTab("pick");
+  const c = document.getElementById("rangeCard"); if(c && c.scrollIntoView) c.scrollIntoView({block:"start"});
+}
 function routinePref(){ const v = +(S.pref.routine || 20); return ROUTINE_N.includes(v) ? v : 20; }
 function startRoutine(n){
   n = n || routinePref();
@@ -1619,7 +1666,7 @@ function routineCard(){
   if(!Q.length) return "";
   const {st, order, left} = routineStats(), td = routineToday(), n = routinePref();
   const done = Q.length - left, pct = Math.round(100 * done / Q.length);
-  const next = order.slice(0, 4).map(k=>`<span class="rt-chip">${esc(routineFieldName(k))} <b>${st[k].seen}/${st[k].total}</b></span>`).join("");
+  const next = order.slice(0, 4).map(k=>`<button type="button" class="rt-chip" onclick="pickField('${esc(k)}')" title="この分野のまだ解いていない問題を「問題から選ぶ」で開く">${esc(routineFieldName(k))} <b>${st[k].seen}/${st[k].total}</b></button>`).join("");
   return `<div class="card routine">
     <div class="rt-head"><span class="rt-ic">🗓</span><div><h2>今日の${n}問</h2>
       <div class="muted" style="margin:0">${left ? "まだ解いていない問題から、手薄な分野を順に回して出します。" : "全問に一度は手をつけました。間違えた問題と、しばらく見ていない問題から出します。"}</div></div></div>
@@ -1628,7 +1675,7 @@ function routineCard(){
       <div class="stat">手をつけた<b>${pct}<small>%</small></b></div>
       <div class="stat">今日解いた<b>${td.n}<small>問</small></b>${td.n ? `正解 ${td.ok}` : "まだ"}</div>
     </div>
-    ${left ? `<div class="rt-next"><span class="muted">次に回る分野:</span>${next}</div>` : ""}
+    ${left ? `<div class="rt-next"><span class="muted">次に回る分野（タップでその分野だけ解く）:</span>${next}</div>` : ""}
     <div class="acts"><button class="btn primary big" onclick="startRoutine(${n})">今日の${n}問をはじめる</button>
       ${ROUTINE_N.filter(x=>x !== n).map(x=>`<button class="btn" onclick="startRoutine(${x})">${x}問</button>`).join("")}</div>
   </div>`;
