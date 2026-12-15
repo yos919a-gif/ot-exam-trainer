@@ -98,6 +98,11 @@
   .cover{max-width:720px;margin:0 auto}
   .cover-date{display:flex;justify-content:space-between;align-items:baseline;color:var(--sub);font-size:13.5px;margin:4px 2px 10px}
   .cover-date b{color:var(--ink);font-size:18px}
+  .streak{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;font-size:13.5px;margin:0 2px 10px}
+  .streak b{font-size:17px}
+  .streak .days{display:flex;gap:3px}
+  .streak .days i{width:14px;height:14px;border-radius:4px;background:var(--line)}
+  .streak .days i.lv1{background:var(--accent3)}.streak .days i.lv2{background:var(--accent)}.streak .days i.lv3{background:var(--violet)}
   .hometabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:4px;margin:4px 0 14px}
   .hometabs button{font:inherit;font-size:14px;font-weight:600;border:0;border-radius:10px;padding:10px 6px;background:transparent;color:var(--sub);cursor:pointer}
   .hometabs button.on{background:var(--card);color:var(--ink);box-shadow:var(--shadow)}
@@ -115,6 +120,8 @@
   .routine .rt-chip{font:inherit;font-size:12.5px;color:var(--ink);border:1px solid var(--line);background:var(--card);border-radius:999px;padding:2px 10px;cursor:pointer}
   .routine .rt-chip b{font-weight:600;color:var(--sub);font-variant-numeric:tabular-nums}
   .routine .btn.big{font-size:16px;padding:10px 20px}
+  .routine .rt-pace{font-size:13px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin:0 0 10px}
+  .routine .rt-pace.ok{border-color:var(--ok);background:var(--ok2)}
   @media (max-width:560px){ .routine .rt-nums{gap:6px} .routine .rt-nums .stat{padding:8px 6px;font-size:11px} .routine .rt-nums .stat b{font-size:20px} .routine .acts .btn.big{width:100%} }
 
   /* ===== 今日やること ===== */
@@ -1587,6 +1594,7 @@ function todayHtml(){
   const d = daysToExam();
   return `<div class="cover">
     <div class="cover-date">${new Date().toLocaleDateString("ja-JP", {month:"long", day:"numeric", weekday:"short"})}${d > 0 ? `<span>国試まで <b>${d}</b>日</span>` : ""}</div>
+    ${streakHtml()}
     ${routineCard()}
     <div class="sec">このほかの今日の分</div>
     <div class="today">${reviewCard()}${wordTodayCard()}</div>
@@ -1644,6 +1652,24 @@ function buildRoutineSet(n){
   for(const q of [...wrong, ...rest]){ if(list.length >= n) break; if(!usedId.has(q.id)){ usedId.add(q.id); list.push(q); } }   // 類問の制約を外して補充
   return list;
 }
+/* 続けた日数（問題を1問でも解いた日）。学習記録の時刻から数えるだけで、新しく保存・送信するものはない */
+function studyDays(){
+  const days = {};
+  for(const arr of Object.values(store().attempts)) for(const a of arr){ const k = dayStart(a.t); days[k] = (days[k] || 0) + 1; }
+  return days;
+}
+function streakHtml(){
+  const days = studyDays(), today = dayStart(Date.now()), DAYMS = 86400000;
+  if(!Object.keys(days).length) return "";
+  const back = n=>dayStart(today - n * DAYMS + DAYMS / 2);   // n日前（時刻のずれに強いように半日足してから日の始まりへ）
+  let streak = 0, i = days[today] ? 0 : 1;                  // 今日まだでも、昨日まで続いていれば数える
+  while(days[back(i)]){ streak++; i++; }
+  const cells = Array.from({length: 14}, (_, k)=>{ const n = days[back(13 - k)] || 0;
+    const lv = !n ? 0 : n < 10 ? 1 : n < 30 ? 2 : 3;
+    return `<i class="lv${lv}" title="${new Date(back(13 - k)).toLocaleDateString("ja-JP", {month:"numeric", day:"numeric"})} ${n}問"></i>`; }).join("");
+  const msg = streak ? (days[today] ? `🔥 <b>${streak}</b>日連続` : `🔥 <b>${streak}</b>日連続中（今日解くと ${streak + 1}日）`) : "今日から続けよう";
+  return `<div class="streak"><span>${msg}</span><span class="days" aria-label="この2週間に解いた日">${cells}</span></div>`;
+}
 function routineToday(){
   const t0 = dayStart(Date.now()); let n = 0, ok = 0;
   for(const arr of Object.values(store().attempts)) for(const a of arr) if(a.m === "routine" && a.t >= t0){ n++; ok += a.ok; }
@@ -1654,6 +1680,13 @@ function pickField(k){   // 今日のタブの分野チップから: その分�
   S.pref.range = Object.assign({}, RANGE_DEF, {sub, target:"new", limit: String(rangePref().limit)}); save(S);
   setHomeTab("pick");
   const c = document.getElementById("rangeCard"); if(c && c.scrollIntoView) c.scrollIntoView({block:"start"});
+}
+/* 国試の1週間前（見直しの週）までに全問へ一度手をつけるには、1日何問か */
+function routinePace(left, todayN){
+  const d = daysToExam() - 7;
+  if(!left || d <= 0) return "";
+  const per = Math.ceil(left / d), done = todayN >= per;
+  return `<div class="rt-pace ${done ? "ok" : ""}">${done ? "✅ 今日のペース達成。" : "📅"} 国試の1週間前までに全問へ手をつけるには <b>1日 ${per}問</b>${done ? "" : `（今日あと ${per - todayN}問）`}</div>`;
 }
 function routinePref(){ const v = +(S.pref.routine || 20); return ROUTINE_N.includes(v) ? v : 20; }
 function startRoutine(n){
@@ -1678,6 +1711,7 @@ function routineCard(){
       <div class="stat">手をつけた<b>${pct}<small>%</small></b></div>
       <div class="stat">今日解いた<b>${td.n}<small>問</small></b>${td.n ? `正解 ${td.ok}` : "まだ"}</div>
     </div>
+    ${routinePace(left, td.n)}
     ${left ? `<div class="rt-next"><span class="muted">次に回る分野（タップでその分野だけ解く）:</span>${next}</div>` : ""}
     <div class="acts"><button class="btn primary big" onclick="startRoutine(${n})">今日の${n}問をはじめる</button>
       ${ROUTINE_N.filter(x=>x !== n).map(x=>`<button class="btn" onclick="startRoutine(${x})">${x}問</button>`).join("")}</div>
@@ -1989,6 +2023,7 @@ function renderResult(){
     <div style="margin-top:12px">
       <button class="btn primary" onclick="home()">ホームへ</button>
       ${session.mode==="routine"?`<button class="btn" onclick="startRoutine(${session.list.length})">続けてもう${session.list.length}問</button>`:""}
+      ${wrong && similarOfWrong().length ? `<button class="btn" onclick="startSimilar()" title="同じことを別の選択肢で問うた過去問">間違えた問題の類問（${similarOfWrong().length}問）</button>` : ""}
       ${wrong?`<button class="btn" onclick="retryWrong()">間違いだけ再挑戦</button><button class="btn" onclick="printWrong()">🖨 間違えた問題を印刷</button>`:""}
     </div>
   </div>`;
@@ -2082,6 +2117,18 @@ function renderTrend(){
   bindTips();
 }
 
+function similarOfWrong(){   // 間違えた問題と同じ類問グループ（再出題のバリエーション）のほかの問題
+  const wrong = session.results.filter(r=>!r.ok).map(r=>r.id), seen = new Set(session.results.map(r=>r.id)), out = [];
+  const groups = new Set(wrong.map(id=>similarKey[id]).filter(Boolean));
+  if(!groups.size) return out;
+  for(const q of Q) if(groups.has(similarKey[q.id]) && !seen.has(q.id)){ out.push(q); seen.add(q.id); }
+  return out;
+}
+function startSimilar(){
+  const list = similarOfWrong();
+  if(!list.length) return;
+  session = {list, idx:0, mode:"weak", label:"間違えた問題の類問", results:[], t0:Date.now()}; renderQuestion();
+}
 function retryWrong(){
   const ids = session.results.filter(r=>!r.ok).map(r=>r.id);
   session = {list: ids.map(i=>byId[i]), idx:0, mode:"weak", results:[], t0:Date.now()};
