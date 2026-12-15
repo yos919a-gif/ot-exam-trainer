@@ -94,6 +94,27 @@
   .meter{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin-top:6px}
   .meter>i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--accent),var(--violet))}
 
+  /* ===== ホームのタブ・今日のN問 ===== */
+  .cover{max-width:720px;margin:0 auto}
+  .cover-date{display:flex;justify-content:space-between;align-items:baseline;color:var(--sub);font-size:13.5px;margin:4px 2px 10px}
+  .cover-date b{color:var(--ink);font-size:18px}
+  .hometabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:4px;margin:4px 0 14px;position:sticky;top:0;z-index:5}
+  .hometabs button{font:inherit;font-size:14px;font-weight:600;border:0;border-radius:10px;padding:10px 6px;background:transparent;color:var(--sub);cursor:pointer}
+  .hometabs button.on{background:var(--card);color:var(--ink);box-shadow:var(--shadow)}
+  @media (max-width:560px){ .hometabs button{font-size:12.5px;padding:9px 2px} }
+  .routine{border:2px solid var(--accent3);background:linear-gradient(135deg,var(--accent2),var(--violet2))}
+  .routine .rt-head{display:flex;align-items:center;gap:14px}
+  .routine .rt-head h2{margin:0 0 2px}
+  .routine .rt-ic{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-size:24px;background:var(--card);flex:none}
+  .routine .rt-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0 10px}
+  .routine .rt-nums .stat{background:var(--card)}
+  .routine .rt-nums small{font-size:13px;font-weight:500;color:var(--sub);margin-left:2px}
+  .routine .rt-next{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px;margin-bottom:12px}
+  .routine .rt-chip{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:2px 10px}
+  .routine .rt-chip b{font-weight:600;color:var(--sub);font-variant-numeric:tabular-nums}
+  .routine .btn.big{font-size:16px;padding:10px 20px}
+  @media (max-width:560px){ .routine .rt-nums{gap:6px} .routine .rt-nums .stat{padding:8px 6px;font-size:11px} .routine .rt-nums .stat b{font-size:20px} .routine .acts .btn.big{width:100%} }
+
   /* ===== 今日やること ===== */
   .today{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
   .todo{border-radius:14px;padding:16px 18px;border:1px solid var(--line);background:var(--card2);display:flex;flex-direction:column;gap:6px}
@@ -539,7 +560,7 @@ body:has(.loopbar) #app{padding-bottom:110px}
 </head>
 <body>
 <header class="appbar"><div class="wrap">
-  <a class="brand" href="index.html" aria-label="OT国試トレーナー ホーム" onclick="if(typeof home==='function'){home();return false}"><span class="logo">OT</span>
+  <a class="brand" href="index.html" aria-label="OT国試トレーナー ホーム" onclick="if(typeof goCover==='function'){goCover();return false}"><span class="logo">OT</span>
     <span><b>国試トレーナー</b><small>第50〜61回・2,400問（公式正答準拠）</small></span></a>
   <nav class="tabs"><a href="index.html" class="on">ホーム</a><a href="graph.html">語マップ</a><a href="sakuin.html">教科書の語</a></nav>
   <span class="loadstate" id="loadState">データ読込中…</span>
@@ -1271,7 +1292,7 @@ function dzEvalHtml(q){
   return blocks;
 }
 
-const MODE_LABEL = {mock:"模試", sanka:"三科目模試", field:"分野別模試", disease:"疾患別模試", assess:"評価別模試", rommmt:"ROM・MMT", weak:"弱点集中", range:"範囲演習", review:"今日の復習", mark:"しおり", explain:"説明", loop:"🔁 全問正解ループ", yosou:"予想模試", fieldq:"分野"};
+const MODE_LABEL = {mock:"模試", sanka:"三科目模試", field:"分野別模試", disease:"疾患別模試", assess:"評価別模試", rommmt:"ROM・MMT", weak:"弱点集中", range:"範囲演習", review:"今日の復習", mark:"しおり", explain:"説明", loop:"🔁 全問正解ループ", yosou:"予想模試", fieldq:"分野", routine:"今日の問題"};
 
 /* ================= 採点 ================= */
 function judge(q, picked){ // picked: 数値の配列
@@ -1311,21 +1332,8 @@ function home(){ if(typeof loopStopTimer==="function") loopStopTimer();
       <div class="bar"><i class="${barCls(pct)}" style="width:${pct||0}%"></i></div></div>`;
   }).join("");
   const today = new Date().toLocaleDateString("ja-JP", {month:"long", day:"numeric", weekday:"short"});
-  app.innerHTML = `
-  <div class="card hero">
-    <div class="ring">${ringSvg(rate||0)}<div class="val"><div><b>${rate===null?"—":rate+"%"}</b><span>正答率</span></div></div></div>
-    <div>
-      <h2>今日も一歩ずつ</h2>
-      <div class="muted" style="margin:0">過去問 ${Q.length}問のうち <b style="color:var(--ink)">${answered}問</b> に挑戦（${cover}%）</div>
-      <div class="meter"><i style="width:${cover}%"></i></div>
-      <div class="grid g2">
-        <div class="stat">解いた問題<b>${answered}</b></div>
-        <div class="stat">国試まで<b>${daysToExam()>0 ? daysToExam()+"日" : "—"}</b></div>
-      </div>
-    </div>
-  </div>
-  ${radarCard()}
-  ${window.SYNC && SYNC.status().on && SYNC.status().needLogin ? `<div class="card" style="padding:12px 16px;margin:12px 0">☁ 同期のログインが切れています。<button class="btn small primary" onclick="SYNC.signIn().then(()=>home()).catch(e=>alert('ログインできませんでした: '+e.message))">もう一度ログインして同期</button></div>` : ""}
+  const login = window.SYNC && SYNC.status().on && SYNC.status().needLogin ? `<div class="card" style="padding:12px 16px;margin:12px 0">☁ 同期のログインが切れています。<button class="btn small primary" onclick="SYNC.signIn().then(()=>home()).catch(e=>alert('ログインできませんでした: '+e.message))">もう一度ログインして同期</button></div>` : "";
+  const body = homeView === "pick" ? `
   <div class="sec">今日やること <small>${today}</small></div>
   <div class="today">${reviewCard()}${wordTodayCard()}</div>
   <div class="sec">模試・演習 <span style="margin-left:auto"><button class="btn small ${lookupOn()?"primary":""}" onclick="toggleLookup()" title="オンにすると、解答する前から問題文・選択肢の用語に下線が出て、タップで意味を見られます">📖 用語を見ながら解く: ${lookupOn()?"オン":"オフ"}</button></span></div>
@@ -1364,7 +1372,21 @@ function home(){ if(typeof loopStopTimer==="function") loopStopTimer();
     ${wordDeckCard()}
     ${window.KIN ? KIN.tile() : ""}
     ${markCard()}
+  </div>`
+    : homeView === "status" ? `
+  <div class="card hero">
+    <div class="ring">${ringSvg(rate||0)}<div class="val"><div><b>${rate===null?"—":rate+"%"}</b><span>正答率</span></div></div></div>
+    <div>
+      <h2>今日も一歩ずつ</h2>
+      <div class="muted" style="margin:0">過去問 ${Q.length}問のうち <b style="color:var(--ink)">${answered}問</b> に挑戦（${cover}%）</div>
+      <div class="meter"><i style="width:${cover}%"></i></div>
+      <div class="grid g2">
+        <div class="stat">解いた問題<b>${answered}</b></div>
+        <div class="stat">国試まで<b>${daysToExam()>0 ? daysToExam()+"日" : "—"}</b></div>
+      </div>
+    </div>
   </div>
+  ${radarCard()}
   <div class="sec">科目別の成績 <span style="margin-left:auto"><button class="btn small" onclick="renderTrend()">📈 成績の推移</button></span></div>
   <div class="card">
     <details class="opts" style="border-top:0;margin:0;padding:0"><summary>18科目の正答率を見る</summary><div class="subj" style="margin-top:10px">${rows}</div></details>
@@ -1376,8 +1398,10 @@ function home(){ if(typeof loopStopTimer==="function") loopStopTimer();
         <button class="btn small" onclick="resetProgress()">リセット</button>
         <input type="file" id="impFile" accept=".json" style="display:none">
       </div></details>
-  </div>`;
-  rangeChanged(true);
+  </div>`
+    : todayHtml();
+  app.innerHTML = `${login}${homeTabs()}${body}`;
+  if(document.getElementById("rangeCard")) rangeChanged(true);
   if(document.getElementById("wordCard")) wordChanged(true);
 }
 function reviewCard(){
@@ -1502,6 +1526,111 @@ function startYosou(nSess){
 }
 function startMock(n){ session = {list: buildMockSet(n), idx:0, mode:"mock", results:[], t0:Date.now()}; renderQuestion(); }
 function startWeak(n){ session = {list: buildWeakSet(n), idx:0, mode:"weak", results:[], t0:Date.now()}; renderQuestion(); }
+
+/* ================= ホームのタブ（12/16） =================
+   ホームは3つのタブ: 「今日のN問」（毎日の決まったセット）／「問題から選ぶ」（模試・演習・暗記・復習。これまでのホームの機能）／
+   「学習状況を見る」（正答率・分野のレーダー・科目別の成績・推移・記録の同期）。起動したときは「今日のN問」。
+   演習から「ホームへ」で戻ると、出発したタブに戻る */
+let homeView = "today";
+function setHomeTab(v){ homeView = v; home(); scrollTo(0, 0); }
+function goCover(){ setHomeTab("today"); }   // ロゴを押したとき
+function homeTabs(){
+  const t = [["today", `🗓 今日の${routinePref()}問`], ["pick", "📚 問題から選ぶ"], ["status", "📊 学習状況を見る"]];
+  return `<nav class="hometabs" role="tablist" aria-label="ホームの切り替え">${t.map(([k, l])=>
+    `<button role="tab" aria-selected="${homeView === k}" class="${homeView === k ? "on" : ""}" onclick="setHomeTab('${k}')">${l}</button>`).join("")}</nav>`;
+}
+function todayHtml(){
+  const d = daysToExam();
+  return `<div class="cover">
+    <div class="cover-date">${new Date().toLocaleDateString("ja-JP", {month:"long", day:"numeric", weekday:"short"})}${d > 0 ? `<span>国試まで <b>${d}</b>日</span>` : ""}</div>
+    ${routineCard()}
+  </div>`;
+}
+/* ================= 今日のN問（12/16。はじめの名前は「ルーティンワーク」） =================
+   毎日の決まった1セット。まだ解いていない問題を最優先に、解いた割合の低い分野から1問ずつ順に回して（取りこぼしの多い分野ほど先）、
+   1セットでなるべく多くの分野に手をつける。類問（再出題）は1セットに1問まで、類問を解いた問題は後回し。
+   出題の順: ①未着手（類問もまだ）→ ②未着手（類問は解いた）→ ③最後に間違えた問題 → ④しばらく見ていない問題 */
+const ROUTINE_N = [10, 20, 50];
+function routineKey(q){   // 分野のまとまり。分野の分類がない問題は科目でまとめる
+  const f = QFIELD[q.id];
+  return f ? (qPos(q) <= 50 ? "専門" : "専門基礎") + "|" + f : "科目|" + q.科目;
+}
+function routineFieldName(k){ const [g, f] = k.split("|"); return g === "専門基礎" ? f + "（基礎）" : f; }
+function routineStats(){
+  const A = store().attempts, triedSim = new Set(), st = {};
+  for(const q of Q){ const a = A[q.id]; if(a && a.length && similarKey[q.id]) triedSim.add(similarKey[q.id]); }
+  let fresh = 0;
+  for(const q of Q){
+    const k = routineKey(q), x = st[k] = st[k] || {total: 0, seen: 0, left: []};
+    x.total++;
+    const a = A[q.id];
+    if(a && a.length){ x.seen++; continue; }
+    const sim = !!(similarKey[q.id] && triedSim.has(similarKey[q.id]));
+    x.left.push({q, sim});
+    if(!sim) fresh++;
+  }
+  let left = 0; for(const k in st) left += st[k].left.length;
+  // 分野の順: 解いた割合の低い順。同じなら残りの多い方を先に
+  const order = Object.keys(st).filter(k=>st[k].left.length)
+    .sort((a, b)=>st[a].seen / st[a].total - st[b].seen / st[b].total || st[b].left.length - st[a].left.length);
+  return {st, order, left, fresh};
+}
+function buildRoutineSet(n){
+  const A = store().attempts, {st, order} = routineStats(), list = [], usedSim = new Set(), usedId = new Set();
+  const take = q=>{ const g = similarKey[q.id]; if(usedId.has(q.id) || (g && usedSim.has(g))) return false;
+    usedId.add(q.id); if(g) usedSim.add(g); list.push(q); return true; };
+  // ①②: 分野ごとの未着手の山（新しい回を少し先に、あとはランダム）。①を全分野で配り終えてから②
+  for(const simPass of [false, true]){
+    const piles = order.map(k=>st[k].left.filter(x=>x.sim === simPass).map(x=>x.q)
+      .map(q=>[q, Math.random() + (q.回 - 50) * 0.04]).sort((a, b)=>b[1] - a[1]).map(x=>x[0])).filter(p=>p.length);
+    while(list.length < n && piles.some(p=>p.length)){
+      for(const p of piles){
+        if(list.length >= n) break;
+        while(p.length && !take(p.shift())){}
+      }
+    }
+  }
+  // ③ 最後に間違えた問題（古く間違えた順）→ ④ しばらく見ていない問題（古い順）
+  const seen = Q.filter(q=>A[q.id] && A[q.id].length && !usedId.has(q.id));
+  const wrong = seen.filter(q=>A[q.id][A[q.id].length - 1].ok === 0).sort((a, b)=>lastSeen(a.id) - lastSeen(b.id));
+  const rest = seen.filter(q=>A[q.id][A[q.id].length - 1].ok !== 0).sort((a, b)=>lastSeen(a.id) - lastSeen(b.id));
+  for(const q of [...wrong, ...rest]){ if(list.length >= n) break; take(q); }
+  for(const q of [...wrong, ...rest]){ if(list.length >= n) break; if(!usedId.has(q.id)){ usedId.add(q.id); list.push(q); } }   // 類問の制約を外して補充
+  return list;
+}
+function routineToday(){
+  const t0 = dayStart(Date.now()); let n = 0, ok = 0;
+  for(const arr of Object.values(store().attempts)) for(const a of arr) if(a.m === "routine" && a.t >= t0){ n++; ok += a.ok; }
+  return {n, ok};
+}
+function routinePref(){ const v = +(S.pref.routine || 20); return ROUTINE_N.includes(v) ? v : 20; }
+function startRoutine(n){
+  n = n || routinePref();
+  if(S.pref.routine !== n){ S.pref.routine = n; save(S); }
+  const list = buildRoutineSet(n);
+  if(!list.length) return;
+  const fresh = list.filter(q=>{ const a = store().attempts[q.id]; return !a || !a.length; }).length;
+  session = {list, idx: 0, mode: "routine", results: [], t0: Date.now(), label: fresh ? `未着手 ${fresh}問` : "復習"};
+  renderQuestion();
+}
+function routineCard(){
+  if(!Q.length) return "";
+  const {st, order, left} = routineStats(), td = routineToday(), n = routinePref();
+  const done = Q.length - left, pct = Math.round(100 * done / Q.length);
+  const next = order.slice(0, 4).map(k=>`<span class="rt-chip">${esc(routineFieldName(k))} <b>${st[k].seen}/${st[k].total}</b></span>`).join("");
+  return `<div class="card routine">
+    <div class="rt-head"><span class="rt-ic">🗓</span><div><h2>今日の${n}問</h2>
+      <div class="muted" style="margin:0">${left ? "まだ解いていない問題から、手薄な分野を順に回して出します。" : "全問に一度は手をつけました。間違えた問題と、しばらく見ていない問題から出します。"}</div></div></div>
+    <div class="rt-nums">
+      <div class="stat">まだ解いていない<b>${left}<small>問</small></b></div>
+      <div class="stat">手をつけた<b>${pct}<small>%</small></b></div>
+      <div class="stat">今日解いた<b>${td.n}<small>問</small></b>${td.n ? `正解 ${td.ok}` : "まだ"}</div>
+    </div>
+    ${left ? `<div class="rt-next"><span class="muted">次に回る分野:</span>${next}</div>` : ""}
+    <div class="acts"><button class="btn primary big" onclick="startRoutine(${n})">今日の${n}問をはじめる</button>
+      ${ROUTINE_N.filter(x=>x !== n).map(x=>`<button class="btn" onclick="startRoutine(${x})">${x}問</button>`).join("")}</div>
+  </div>`;
+}
 
 function imgHtml(q){
   let h = "";
@@ -1757,7 +1886,7 @@ function renderResult(){
   res.forEach(r=>{ const k=byId[r.id].科目; (bySub[k]=bySub[k]||{ok:0,n:0});
                    bySub[k].n++; if(r.ok)bySub[k].ok++; });
   const sanka = session.mode === "sanka";  // 三科目模試: 解いた科目すべてで60%以上なら合格ライン（実地の換算なし）
-  const themed = ["field", "disease", "assess", "rommmt", "fieldq"].includes(session.mode);  // 分野別・疾患別: 全体の正答率60%以上（実地の換算なし）
+  const themed = ["field", "disease", "assess", "rommmt", "fieldq", "routine"].includes(session.mode);  // 分野別・疾患別: 全体の正答率60%以上（実地の換算なし）
   const pass = sanka ? (res.length > 0 && Object.values(bySub).every(v=>v.ok/v.n >= 0.6))
              : themed ? (res.length > 0 && okN/res.length >= 0.6)
                      : ptMax ? (pt/ptMax >= 0.6 && jp >= jNeed) : false;
@@ -1801,6 +1930,7 @@ function renderResult(){
     ${wrong?`<h3>間違えた問題</h3><table>${wrong}</table>`:""}
     <div style="margin-top:12px">
       <button class="btn primary" onclick="home()">ホームへ</button>
+      ${session.mode==="routine"?`<button class="btn" onclick="startRoutine(${session.list.length})">続けてもう${session.list.length}問</button>`:""}
       ${wrong?`<button class="btn" onclick="retryWrong()">間違いだけ再挑戦</button><button class="btn" onclick="printWrong()">🖨 間違えた問題を印刷</button>`:""}
     </div>
   </div>`;
