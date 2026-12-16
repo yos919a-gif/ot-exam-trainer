@@ -2599,8 +2599,12 @@ function syncUi(){
       : `<button class="btn small" onclick="SYNC.syncNow('manual').then(()=>home())">今すぐ同期</button>`}
     <button class="btn small" onclick="SYNC.signOut().then(()=>home())">ログアウト</button></div>`;
 }
+const GENMOCK_LS = "ot-genmock-v1";   // 組み替え模試の記録（genmock.html が書く。学習記録とは別）
+function genmockHist(){ try{ return JSON.parse(localStorage.getItem(GENMOCK_LS) || "[]"); }catch(e){ return []; } }
 function exportProgress(){
-  const blob = new Blob([JSON.stringify(store())], {type:"application/json"});
+  const out = Object.assign({}, store());
+  const g = genmockHist(); if(g.length) out.genmock = g;   // 組み替え模試の結果も一緒に書き出す
+  const blob = new Blob([JSON.stringify(out)], {type:"application/json"});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = `ot_progress_${new Date().toISOString().slice(0,10)}.json`;
@@ -2611,6 +2615,11 @@ function importProgress(){
   inp.onchange = ()=>{
     const f = inp.files[0]; if(!f) return;
     f.text().then(t=>{ const j = JSON.parse(t);
+      if(Array.isArray(j.genmock)){   // 組み替え模試の記録は、時刻で重ならないものだけ足す
+        const g = genmockHist(), have = new Set(g.map(x=>x.t));
+        const m = g.concat(j.genmock.filter(x=>x && x.t && !have.has(x.t))).sort((a,b)=>a.t-b.t).slice(-50);
+        try{ localStorage.setItem(GENMOCK_LS, JSON.stringify(m)); }catch(e){}
+      }
       save(normS(j)); srsMigrate(); home(); })
             .catch(()=>alert("JSONの読み込みに失敗しました"));
   };
