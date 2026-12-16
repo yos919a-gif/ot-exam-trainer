@@ -78,7 +78,10 @@ let opt = {n: 20, lv: 2, g: "", weak: true};
 let EXAM = null;              // {items, i, ans:[[番号...]], lv, t}
 
 function hist(){ try{ return JSON.parse(localStorage.getItem(LS) || "[]"); }catch(e){ return []; } }
-function saveHist(h){ try{ localStorage.setItem(LS, JSON.stringify(h.slice(-50))); }catch(e){} }
+function saveHist(h){ // 50回分。1問ごとの中身（items）は直近20回だけ残して軽くする
+  h = h.slice(-50); h.forEach((x, i) => { if(i < h.length - 20) delete x.items; });
+  try{ localStorage.setItem(LS, JSON.stringify(h)); }catch(e){}
+}
 function esc(s){ return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function qname(id){ const [k, s, n] = id.split("-"); return `第${k}回${s === "am" ? "午前" : "午後"}${+n}`; }
 function rnd(a){ return a[Math.floor(Math.random() * a.length)]; }
@@ -259,11 +262,14 @@ function finish(){
     // 引っかかった型: 選んでしまった誤答の文の型（「誤っているのは」では、正しい文を選んだので数えない）
     if(it.form !== "neg") for(const n of E.ans[i]){ const p = it.ch[n - 1]; if(!p.ok) miss[p.ty]++; }
   });
-  const h = hist(); h.push({t: E.t, n: E.items.length, ok, lv: E.lv, miss}); saveHist(h);
+  // 1問ごとの中身: 元の過去問の文（"58-pm-032#3"）、型（-1 は正しい文）、選んだ番号、正答、問い方。
+  // 書き出す（JSON）で模試の苦手分析に使う
+  const items = E.items.map((it, i) => ({o: it.good ? 1 : 0, f: it.form, s: it.ch.map(p => p.k), y: it.ch.map(p => p.ty), p: E.ans[i].slice(), a: it.ans.slice()}));
+  const h = hist(); h.push({t: E.t, n: E.items.length, ok, lv: E.lv, miss, items}); saveHist(h);
   const pct = Math.round(ok / E.items.length * 100);
   document.getElementById("app").innerHTML = `<div class="card">
     <div class="big">${ok} / ${E.items.length}（${pct}%）</div>
-    <p class="hint">${LEVELS[E.lv]}。本番の合格ラインの目安は6割です。</p>
+    <p class="hint">${LEVELS[E.lv]}。本番の合格ラインの目安は6割です。この結果は、ホームの学習記録にある「書き出す（JSON）」にも入ります。</p>
     <p><b>引っかかった誤答の型</b><br>${[1, 2, 3, 4, 5, 0].filter(t => miss[t]).map(t => `${TNUM[t]}${TYPES[t]}: ${miss[t]}回`).join("<br>") || "なし"}</p>
     <div class="row"><button class="btn primary" onclick="start()">同じ条件でもう一度</button><button class="btn" onclick="setup()">条件を変える</button></div>
   </div>
