@@ -154,6 +154,7 @@
   details.opts[open]>summary::before{transform:rotate(90deg)}
 
   /* ===== 科目別の成績 ===== */
+  table.loss td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap} table.loss small{color:var(--sub);font-size:11px}
   .subj{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px 22px}
   .subj .row{display:grid;grid-template-columns:1fr 54px;align-items:center;gap:4px 10px;padding:6px 0;border-bottom:1px solid var(--line)}
   .subj .nm{font-size:13.5px} .subj .pc{font-size:13px;text-align:right;font-variant-numeric:tabular-nums;color:var(--sub)}
@@ -665,17 +666,23 @@ function recordAttempt(id, ok, mode){
 
 /* ---------- 忘れた頃に復習（間隔反復） ----------
    間違えた（または「自信なし」）→ 翌日。期日以降に正解するごとに 3日→7日→14日→30日後、30日段階で正解したら卒業。
-   期日前に正解しても段階は据え置き。いつ間違えても翌日からやり直し */
+   期日前に正解しても段階は据え置き。いつ間違えても翌日からやり直し。試験の2日前を越える間隔は縮める（srsDue） */
 const SRS_DAYS = [1,3,7,14,30];
 const DAY = 86400000;
 function dayStart(t){ const d = new Date(t); d.setHours(0,0,0,0); return d.getTime(); }
+/* 次の復習日。試験の2日前（2/19）を越える間隔は、今日から2/19までの半分に縮める（12/18。1月後半の誤答も試験前に戻ってくるように） */
+function srsDue(now, days){
+  const today = dayStart(now), d = today + days*DAY, cap = dayStart(EXAM_DATE.getTime()) - 2*DAY;
+  if(d <= cap || cap <= today) return d;
+  return today + Math.max(1, Math.round((cap - today) / DAY / 2)) * DAY;
+}
 function srsUpdate(id, ok, now=Date.now()){
   const r = S.srs[id];
-  if(!ok){ S.srs[id] = {b:0, due: dayStart(now)+SRS_DAYS[0]*DAY, u: now}; return; }
+  if(!ok){ S.srs[id] = {b:0, due: srsDue(now, SRS_DAYS[0]), u: now}; return; }
   if(!r || now < r.due) return;
   const b = r.b + 1;
   if(b >= SRS_DAYS.length){ delete S.srs[id]; tomb("srs", id, now); }
-  else S.srs[id] = {b, due: dayStart(now)+SRS_DAYS[b]*DAY, u: now};
+  else S.srs[id] = {b, due: srsDue(now, SRS_DAYS[b]), u: now};
 }
 function markUnsure(id, btn){
   S.srs[id] = {b:0, due: dayStart(Date.now())+SRS_DAYS[0]*DAY, u: Date.now()}; save(S);
@@ -1436,6 +1443,7 @@ function home(){ if(typeof loopStopTimer==="function") loopStopTimer();
       </div>
     </div>
   </div>
+  ${lossCard()}
   ${radarCard()}
   <div class="sec">科目別の成績 <span style="margin-left:auto"><button class="btn small" onclick="renderTrend()">📈 成績の推移</button></span></div>
   <div class="card">
@@ -1602,8 +1610,12 @@ function todayHtml(){
 }
 /* ================= 今日のN問（12/16。はじめの名前は「ルーティンワーク」） =================
    毎日の決まった1セット。まだ解いていない問題を最優先に、解いた割合の低い分野から1問ずつ順に回して（取りこぼしの多い分野ほど先）、
-   1セットでなるべく多くの分野に手をつける。類問（再出題）は1セットに1問まで、類問を解いた問題は後回し。
-   出題の順: ①未着手（類問もまだ）→ ②未着手（類問は解いた）→ ③最後に間違えた問題 → ④しばらく見ていない問題 */
+   類問（再出題）は1セットに1問まで、類問を解いた問題は後回し。
+   出題の順: ①未着手（類問もまだ）→ ②未着手（類問は解いた）→ ③最後に間違えた問題 → ④しばらく見ていない問題
+   12/18 点の重み付け: 分野の重み = 1回の試験でその分野が取る点（実地3点・一般1点、第50〜61回の平均）× 自分の誤答率の見込み。
+   ①②は重みに比例した確率で分野を選び（同じ分野が続くほど選ばれにくくする）、実地問題を約3割入れる。③も重みの大きい分野から。 */
+const ROUTINE_JITSU = 0.3;
+function qPts(q){ return isJitsuchi(q) ? 3 : 1; }
 const ROUTINE_N = [10, 20, 50];
 function routineKey(q){   // 分野のまとまり。分野の分類がない問題は科目でまとめる
   const f = QFIELD[q.id];
@@ -1613,40 +1625,50 @@ function routineFieldName(k){ const [g, f] = k.split("|"); return g === "専門�
 function routineStats(){
   const A = store().attempts, triedSim = new Set(), st = {};
   for(const q of Q){ const a = A[q.id]; if(a && a.length && similarKey[q.id]) triedSim.add(similarKey[q.id]); }
-  let fresh = 0;
+  let fresh = 0; const kai = new Set();
   for(const q of Q){
-    const k = routineKey(q), x = st[k] = st[k] || {total: 0, seen: 0, left: []};
-    x.total++;
+    const k = routineKey(q), x = st[k] = st[k] || {total: 0, seen: 0, left: [], pts: 0, wrong: 0};
+    x.total++; x.pts += qPts(q); kai.add(q.回);
     const a = A[q.id];
-    if(a && a.length){ x.seen++; continue; }
+    if(a && a.length){ x.seen++; if(a[a.length - 1].ok === 0) x.wrong++; continue; }
     const sim = !!(similarKey[q.id] && triedSim.has(similarKey[q.id]));
     x.left.push({q, sim});
     if(!sim) fresh++;
   }
   let left = 0; for(const k in st) left += st[k].left.length;
-  // 分野の順: 解いた割合の低い順。同じなら残りの多い方を先に
-  const order = Object.keys(st).filter(k=>st[k].left.length)
-    .sort((a, b)=>st[a].seen / st[a].total - st[b].seen / st[b].total || st[b].left.length - st[a].left.length);
+  for(const k in st){ const x = st[k];
+    x.ppe = x.pts / (kai.size || 1);                // 1回の試験での点
+    x.err = (x.wrong + 1) / (x.seen + 2);           // 誤答率の見込み（解いた数が少ないうちは50%に寄せる）
+    x.w = x.ppe * x.err; }
+  // 分野の順: 重み（点×誤答率）の大きい順
+  const order = Object.keys(st).filter(k=>st[k].left.length).sort((a, b)=>st[b].w - st[a].w);
   return {st, order, left, fresh};
 }
 function buildRoutineSet(n){
   const A = store().attempts, {st, order} = routineStats(), list = [], usedSim = new Set(), usedId = new Set();
   const take = q=>{ const g = similarKey[q.id]; if(usedId.has(q.id) || (g && usedSim.has(g))) return false;
     usedId.add(q.id); if(g) usedSim.add(g); list.push(q); return true; };
-  // ①②: 分野ごとの未着手の山（新しい回を少し先に、あとはランダム）。①を全分野で配り終えてから②
+  // ①②: 分野ごとの未着手の山（新しい回を少し先に、あとはランダム）。重みに比例して分野を選ぶ。①を使い切ってから②
+  const J = Math.round(n * ROUTINE_JITSU), picks = {};
+  let jn = 0;
   for(const simPass of [false, true]){
-    const piles = order.map(k=>st[k].left.filter(x=>x.sim === simPass).map(x=>x.q)
-      .map(q=>[q, Math.random() + (q.回 - 50) * 0.04]).sort((a, b)=>b[1] - a[1]).map(x=>x[0])).filter(p=>p.length);
-    while(list.length < n && piles.some(p=>p.length)){
-      for(const p of piles){
-        if(list.length >= n) break;
-        while(p.length && !take(p.shift())){}
-      }
+    const piles = order.map(k=>({k, w: st[k].w, items: st[k].left.filter(x=>x.sim === simPass).map(x=>x.q)
+      .map(q=>[q, Math.random() + (q.回 - 50) * 0.04]).sort((a, b)=>b[1] - a[1]).map(x=>x[0])})).filter(p=>p.items.length);
+    while(list.length < n){
+      const live = piles.filter(p=>p.items.length);
+      if(!live.length) break;
+      const sc = live.map(p=>p.w / (1 + (picks[p.k] || 0)));
+      let r = Math.random() * sc.reduce((a, b)=>a + b, 0), i = 0;
+      while(i < live.length - 1 && (r -= sc[i]) > 0) i++;
+      const p = live[i], j = p.items.findIndex(q=>isJitsuchi(q) === (jn < J));   // 実地が約3割になるように選ぶ（なければ山の先頭）
+      const q = p.items.splice(j >= 0 ? j : 0, 1)[0];
+      if(take(q)){ picks[p.k] = (picks[p.k] || 0) + 1; if(isJitsuchi(q)) jn++; }
     }
   }
-  // ③ 最後に間違えた問題（古く間違えた順）→ ④ しばらく見ていない問題（古い順）
+  // ③ 最後に間違えた問題（重みの大きい分野から、同じなら古く間違えた順）→ ④ しばらく見ていない問題（古い順）
   const seen = Q.filter(q=>A[q.id] && A[q.id].length && !usedId.has(q.id));
-  const wrong = seen.filter(q=>A[q.id][A[q.id].length - 1].ok === 0).sort((a, b)=>lastSeen(a.id) - lastSeen(b.id));
+  const wOf = q=>(st[routineKey(q)] || {w: 0}).w;
+  const wrong = seen.filter(q=>A[q.id][A[q.id].length - 1].ok === 0).sort((a, b)=>wOf(b) - wOf(a) || lastSeen(a.id) - lastSeen(b.id));
   const rest = seen.filter(q=>A[q.id][A[q.id].length - 1].ok !== 0).sort((a, b)=>lastSeen(a.id) - lastSeen(b.id));
   for(const q of [...wrong, ...rest]){ if(list.length >= n) break; take(q); }
   for(const q of [...wrong, ...rest]){ if(list.length >= n) break; if(!usedId.has(q.id)){ usedId.add(q.id); list.push(q); } }   // 類問の制約を外して補充
@@ -1675,11 +1697,26 @@ function routineToday(){
   for(const arr of Object.values(store().attempts)) for(const a of arr) if(a.m === "routine" && a.t >= t0){ n++; ok += a.ok; }
   return {n, ok};
 }
-function pickField(k){   // 今日のタブの分野チップから: その分野のまだ解いていない問題を「条件を選んで解く」に入れて開く
+function pickField(k, target){   // 分野チップから: その分野の問題（既定はまだ解いていない問題）を「条件を選んで解く」に入れて開く
   const sub = k.startsWith("科目|") ? k.slice(3) : "qf:" + k;
-  S.pref.range = Object.assign({}, RANGE_DEF, {sub, target:"new", limit: String(rangePref().limit)}); save(S);
+  S.pref.range = Object.assign({}, RANGE_DEF, {sub, target: target || "new", limit: String(rangePref().limit)}); save(S);
   setHomeTab("pick");
   const c = document.getElementById("rangeCard"); if(c && c.scrollIntoView) c.scrollIntoView({block:"start"});
+}
+/* 点に効く苦手ランキング（12/18）: 分野ごとの「1回の試験での点 × 誤答率」= 本番で落としそうな点の目安。大きい順に8つ */
+function lossCard(){
+  if(!Q.length) return "";
+  const {st} = routineStats();
+  const ks = Object.keys(st).filter(k=>st[k].seen).sort((a, b)=>st[b].w - st[a].w).slice(0, 8);
+  if(!ks.length) return "";
+  const rows = ks.map(k=>{ const x = st[k];
+    return `<tr><td>${esc(routineFieldName(k))}</td><td class="num">${Math.round(x.ppe)}点</td><td class="num">${Math.round(100 * (x.seen - x.wrong) / x.seen)}%<small>（${x.seen}問）</small></td><td class="num"><b>${x.w.toFixed(1)}点</b></td>
+      <td><button type="button" class="btn small" onclick="pickField('${esc(k)}', '${x.wrong ? "wrong" : "new"}')">${x.wrong ? "間違いを解く" : "解く"}</button></td></tr>`; }).join("");
+  return `<div class="sec">点に効く苦手</div>
+  <div class="card">
+    <p class="muted" style="margin:0 0 8px">本番で落としそうな点の目安（1回の試験でその分野が取る点 × あなたの前回の誤答率。解いた数が少ない分野は50%に寄せて計算）。上から手をつけると点が伸びやすい分野です。</p>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="点に効く苦手の表（横スクロール）"><table class="loss"><tr><th>分野</th><th>1回の点</th><th>正答率</th><th>落としそうな点</th><th></th></tr>${rows}</table></div>
+  </div>`;
 }
 /* 国試の1週間前（見直しの週）までに全問へ一度手をつけるには、1日何問か */
 function routinePace(left, todayN){
@@ -1702,17 +1739,17 @@ function routineCard(){
   if(!Q.length) return "";
   const {st, order, left} = routineStats(), td = routineToday(), n = routinePref();
   const done = Q.length - left, pct = Math.round(100 * done / Q.length);
-  const next = order.slice(0, 4).map(k=>`<button type="button" class="rt-chip" onclick="pickField('${esc(k)}')" title="この分野のまだ解いていない問題を「問題から選ぶ」で開く">${esc(routineFieldName(k))} <b>${st[k].seen}/${st[k].total}</b></button>`).join("");
+  const next = order.slice(0, 4).map(k=>`<button type="button" class="rt-chip" onclick="pickField('${esc(k)}')" title="この分野のまだ解いていない問題を「問題から選ぶ」で開く（1回の試験で約${Math.round(st[k].ppe)}点）">${esc(routineFieldName(k))} <b>${st[k].seen}/${st[k].total}</b></button>`).join("");
   return `<div class="card routine">
     <div class="rt-head"><span class="rt-ic">🗓</span><div><h2>今日の${n}問</h2>
-      <div class="muted" style="margin:0">${left ? "まだ解いていない問題から、手薄な分野を順に回して出します。" : "全問に一度は手をつけました。間違えた問題と、しばらく見ていない問題から出します。"}</div></div></div>
+      <div class="muted" style="margin:0">${left ? "まだ解いていない問題から、試験で点の多い分野・間違いの多い分野を多めに出します（実地問題が約3割）。" : "全問に一度は手をつけました。点の多い分野の間違えた問題と、しばらく見ていない問題から出します。"}</div></div></div>
     <div class="rt-nums">
       <div class="stat">まだ解いていない<b>${left}<small>問</small></b></div>
       <div class="stat">手をつけた<b>${pct}<small>%</small></b></div>
       <div class="stat">今日解いた<b>${td.n}<small>問</small></b>${td.n ? `正解 ${td.ok}` : "まだ"}</div>
     </div>
     ${routinePace(left, td.n)}
-    ${left ? `<div class="rt-next"><span class="muted">次に回る分野（タップでその分野だけ解く）:</span>${next}</div>` : ""}
+    ${left ? `<div class="rt-next"><span class="muted">多めに出る分野（タップでその分野だけ解く）:</span>${next}</div>` : ""}
     <div class="acts"><button class="btn primary big" onclick="startRoutine(${n})">今日の${n}問をはじめる</button>
       ${ROUTINE_N.filter(x=>x !== n).map(x=>`<button class="btn" onclick="startRoutine(${x})">${x}問</button>`).join("")}</div>
   </div>`;
