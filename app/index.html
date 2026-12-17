@@ -155,6 +155,7 @@
 
   /* ===== 科目別の成績 ===== */
   table.loss td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap} table.loss small{color:var(--sub);font-size:11px}
+  table.loss .lbar{display:block;height:5px;background:var(--line);border-radius:99px;margin-top:3px;min-width:60px} table.loss .lbar i{display:block;height:100%;border-radius:99px;background:var(--accent)}
   .subj{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px 22px}
   .subj .row{display:grid;grid-template-columns:1fr 54px;align-items:center;gap:4px 10px;padding:6px 0;border-bottom:1px solid var(--line)}
   .subj .nm{font-size:13.5px} .subj .pc{font-size:13px;text-align:right;font-variant-numeric:tabular-nums;color:var(--sub)}
@@ -1657,7 +1658,8 @@ function buildRoutineSet(n){
     while(list.length < n){
       const live = piles.filter(p=>p.items.length);
       if(!live.length) break;
-      const sc = live.map(p=>p.w / (1 + (picks[p.k] || 0)));
+      const W = live.reduce((t, p)=>t + p.w, 0);       // 割り当て = 割合ぶんの問題数 − もう出した数（残りが大きい分野ほど選ばれやすい）
+      const sc = live.map(p=>Math.max(0.05, n * p.w / W - (picks[p.k] || 0)));
       let r = Math.random() * sc.reduce((a, b)=>a + b, 0), i = 0;
       while(i < live.length - 1 && (r -= sc[i]) > 0) i++;
       const p = live[i], j = p.items.findIndex(q=>isJitsuchi(q) === (jn < J));   // 実地が約3割になるように選ぶ（なければ山の先頭）
@@ -1703,19 +1705,25 @@ function pickField(k, target){   // 分野チップから: その分野の問題
   setHomeTab("pick");
   const c = document.getElementById("rangeCard"); if(c && c.scrollIntoView) c.scrollIntoView({block:"start"});
 }
-/* 点に効く苦手ランキング（12/18）: 分野ごとの「1回の試験での点 × 誤答率」= 本番で落としそうな点の目安。大きい順に8つ */
+/* 失点のブロック（12/18）: 分野ごとの「1回の試験での点 × 誤答率」= 本番で落としそうな点。
+   全分野の合計に占める割合を出し、大きいブロックから順に並べる。今日のN問もこの割合に比例して分野を選ぶ */
+function lossShare(st){ let sum = 0; for(const k in st) sum += st[k].w; return k=>sum ? Math.round(100 * st[k].w / sum) : 0; }
 function lossCard(){
   if(!Q.length) return "";
-  const {st} = routineStats();
-  const ks = Object.keys(st).filter(k=>st[k].seen).sort((a, b)=>st[b].w - st[a].w).slice(0, 8);
-  if(!ks.length) return "";
-  const rows = ks.map(k=>{ const x = st[k];
-    return `<tr><td>${esc(routineFieldName(k))}</td><td class="num">${Math.round(x.ppe)}点</td><td class="num">${Math.round(100 * (x.seen - x.wrong) / x.seen)}%<small>（${x.seen}問）</small></td><td class="num"><b>${x.w.toFixed(1)}点</b></td>
-      <td><button type="button" class="btn small" onclick="pickField('${esc(k)}', '${x.wrong ? "wrong" : "new"}')">${x.wrong ? "間違いを解く" : "解く"}</button></td></tr>`; }).join("");
-  return `<div class="sec">点に効く苦手</div>
+  const {st} = routineStats(), share = lossShare(st);
+  const all = Object.keys(st).sort((a, b)=>st[b].w - st[a].w);
+  let tot = 0; for(const k of all) tot += st[k].w;
+  const row = k=>{ const x = st[k];
+    return `<tr><td>${esc(routineFieldName(k))}</td><td class="num">${Math.round(x.ppe)}点</td>
+      <td class="num">${x.seen ? `${Math.round(100 * (x.seen - x.wrong) / x.seen)}%<small>（${x.seen}問）</small>` : "<small>まだ</small>"}</td>
+      <td class="num"><b>${x.w.toFixed(1)}点</b></td><td class="num"><b>${share(k)}%</b><span class="lbar"><i style="width:${share(k)}%"></i></span></td>
+      <td><button type="button" class="btn small" onclick="pickField('${esc(k)}', '${x.wrong ? "wrong" : "new"}')">${x.wrong ? "間違いを解く" : "解く"}</button></td></tr>`; };
+  const head = `<tr><th>分野</th><th>1回の点</th><th>正答率</th><th>落としそうな点</th><th>割合</th><th></th></tr>`;
+  return `<div class="sec">失点の大きいブロック</div>
   <div class="card">
-    <p class="muted" style="margin:0 0 8px">本番で落としそうな点の目安（1回の試験でその分野が取る点 × あなたの前回の誤答率。解いた数が少ない分野は50%に寄せて計算）。上から手をつけると点が伸びやすい分野です。</p>
-    <div class="table-scroll" tabindex="0" role="region" aria-label="点に効く苦手の表（横スクロール）"><table class="loss"><tr><th>分野</th><th>1回の点</th><th>正答率</th><th>落としそうな点</th><th></th></tr>${rows}</table></div>
+    <p class="muted" style="margin:0 0 8px">本番で落としそうな点 ＝ 1回の試験でその分野が取る点 × あなたの前回の誤答率（解いた数が少ない分野は50%に寄せて計算）。いま落としそうな点は合計 <b style="color:var(--ink)">約${Math.round(tot)}点</b>。割合の大きいブロックから崩すと点が伸びやすく、今日の${routinePref()}問もこの割合で分野を選びます。</p>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="失点の大きいブロックの表（横スクロール）"><table class="loss">${head}${all.slice(0, 8).map(row).join("")}</table></div>
+    ${all.length > 8 ? `<details class="opts"><summary>残りの${all.length - 8}分野</summary><div class="table-scroll" tabindex="0" role="region" aria-label="残りの分野の表（横スクロール）"><table class="loss">${head}${all.slice(8).map(row).join("")}</table></div></details>` : ""}
   </div>`;
 }
 /* 国試の1週間前（見直しの週）までに全問へ一度手をつけるには、1日何問か */
@@ -1739,17 +1747,18 @@ function routineCard(){
   if(!Q.length) return "";
   const {st, order, left} = routineStats(), td = routineToday(), n = routinePref();
   const done = Q.length - left, pct = Math.round(100 * done / Q.length);
-  const next = order.slice(0, 4).map(k=>`<button type="button" class="rt-chip" onclick="pickField('${esc(k)}')" title="この分野のまだ解いていない問題を「問題から選ぶ」で開く（1回の試験で約${Math.round(st[k].ppe)}点）">${esc(routineFieldName(k))} <b>${st[k].seen}/${st[k].total}</b></button>`).join("");
+  const share = lossShare(st);
+  const next = order.slice(0, 4).map(k=>`<button type="button" class="rt-chip" onclick="pickField('${esc(k)}')" title="この分野のまだ解いていない問題を「問題から選ぶ」で開く（1回の試験で約${Math.round(st[k].ppe)}点、落としそうな点の${share(k)}%）">${esc(routineFieldName(k))} <b>${share(k)}%</b></button>`).join("");
   return `<div class="card routine">
     <div class="rt-head"><span class="rt-ic">🗓</span><div><h2>今日の${n}問</h2>
-      <div class="muted" style="margin:0">${left ? "まだ解いていない問題から、試験で点の多い分野・間違いの多い分野を多めに出します（実地問題が約3割）。" : "全問に一度は手をつけました。点の多い分野の間違えた問題と、しばらく見ていない問題から出します。"}</div></div></div>
+      <div class="muted" style="margin:0">${left ? "落としそうな点（1回の点×誤答率）の大きい分野ほど多めに、まだ解いていない問題から出します（実地問題が約3割）。" : "全問に一度は手をつけました。落としそうな点の大きい分野の間違えた問題と、しばらく見ていない問題から出します。"}</div></div></div>
     <div class="rt-nums">
       <div class="stat">まだ解いていない<b>${left}<small>問</small></b></div>
       <div class="stat">手をつけた<b>${pct}<small>%</small></b></div>
       <div class="stat">今日解いた<b>${td.n}<small>問</small></b>${td.n ? `正解 ${td.ok}` : "まだ"}</div>
     </div>
     ${routinePace(left, td.n)}
-    ${left ? `<div class="rt-next"><span class="muted">多めに出る分野（タップでその分野だけ解く）:</span>${next}</div>` : ""}
+    ${left ? `<div class="rt-next"><span class="muted">失点の大きいブロック（割合のぶん多めに出ます。タップでその分野だけ解く）:</span>${next}</div>` : ""}
     <div class="acts"><button class="btn primary big" onclick="startRoutine(${n})">今日の${n}問をはじめる</button>
       ${ROUTINE_N.filter(x=>x !== n).map(x=>`<button class="btn" onclick="startRoutine(${x})">${x}問</button>`).join("")}</div>
   </div>`;
