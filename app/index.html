@@ -207,7 +207,14 @@
   #termBox .chk{font-size:11px;color:var(--warn);border:1px solid var(--warn);border-radius:999px;padding:0 6px}
   .why{margin-top:5px;font-size:13.5px;color:var(--sub);line-height:1.6}
   .why .chk{font-size:11px;color:var(--warn);border:1px solid var(--warn);border-radius:999px;padding:0 6px;cursor:help}
-  .qlook{display:flex;gap:6px;align-items:center;margin:10px 0 4px}
+  .qlook{margin:10px 0 4px}
+  .qlook-row{display:flex;gap:6px;align-items:center}
+  .qlook-list{display:flex;flex-direction:column;gap:4px;margin-top:6px;max-height:min(60vh,420px);overflow:auto}
+  .qlook-list:empty{display:none}
+  .qlook-item{display:flex;gap:8px;align-items:baseline;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:var(--r-sm);padding:8px 10px;color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
+  .qlook-item b{min-width:4.6em;color:var(--accent)}
+  .qlook-item span:last-child{color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+  .qlook-item .pill{font-size:11px;padding:0 6px;white-space:nowrap}
   .qlook input{flex:1;min-width:0;font-size:16px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--card);color:var(--ink)}
   .qlook .btn{white-space:nowrap}
   .kai{margin-top:14px;border:1px solid var(--line);border-radius:var(--r-sm);padding:12px 14px;background:var(--card2);line-height:1.7}
@@ -1648,17 +1655,49 @@ function parseQCodes(text){
 }
 function qLookupBar(){
   return `<form class="qlook" onsubmit="event.preventDefault();openByCode('peek')" role="search">
-    <input id="qlookIn" type="search" inputmode="text" autocomplete="off" enterkeyhint="go" placeholder="番号で開く（例 58pm32、53あ30）" aria-label="問題の番号">
-    <button class="btn primary" type="submit">解説を見る</button>
-    <button class="btn" type="button" onclick="openByCode('lookup')">解く</button></form>`;
+    <div class="qlook-row">
+      <input id="qlookIn" type="search" inputmode="text" autocomplete="off" enterkeyhint="go" placeholder="番号・語で絞り込む" aria-label="問題の番号や語で絞り込む" oninput="qSuggest(this.value)">
+      <button class="btn primary" type="submit">解説を見る</button>
+      <button class="btn" type="button" onclick="openByCode('lookup')">解く</button>
+    </div>
+    <div id="qlookList" class="qlook-list" aria-live="polite"></div></form>`;
 }
-function openByCode(mode){
-  const el = document.getElementById("qlookIn");
-  const {ids, bad} = parseQCodes(el ? el.value : "");
-  if(!ids.length){ alert(bad.length ? `見つかりませんでした: ${bad.join("、")}（第50〜61回）` : "「58pm32」「53午前30」のように、回・午前か午後・番号を入れてください"); return; }
+const qCode = q => `${q.回}${q.区分 === "午前" ? "am" : "pm"}${+q.id.slice(-3)}`;
+// 入力に合う問題: 番号の途中（「58」「58p」「58pm3」）なら番号の前方一致、それ以外は問題文・選択肢に含む語で探す
+function qCandidates(text){
+  const t = String(text || "").normalize("NFKC").toLowerCase().replace(/第|回|問|番|目/g, "").replace(/\s+/g, "");
+  if(!t) return [];
+  const all = Object.values(byId).sort((a,b)=>a.id < b.id ? -1 : 1);
+  const m = t.match(/^(\d{1,2})(am|pm|あm|ぴm|午前|午後|前|後|あ|a|p)?(\d{0,3})$/);
+  if(m){
+    const ap = m[2] ? (/^(am|あ|a|午前|前)/.test(m[2]) ? "am" : "pm") : "";
+    let n = m[3]; if(ap === "pm" && +n > 100 && n.length === 3) n = String(+n - 100);
+    return all.filter(q=>String(q.回).startsWith(m[1]) && (!ap || q.id.includes(`-${ap}-`))
+      && (!n || String(+q.id.slice(-3)).startsWith(n)));
+  }
+  if(t.length < 2) return [];
+  return all.filter(q=>(q.問題文 + q.選択肢.join(" ")).normalize("NFKC").toLowerCase().replace(/\s+/g, "").includes(t));
+}
+function qSuggest(text){
+  const box = document.getElementById("qlookList"); if(!box) return;
+  const c = qCandidates(text);
+  if(!String(text).trim()){ box.innerHTML = ""; return; }
+  if(!c.length){ box.innerHTML = `<div class="muted">当てはまる問題はありません</div>`; return; }
+  const show = c.slice(0, 30);
+  box.innerHTML = `<div class="muted">${c.length}問${c.length > show.length ? `（先頭の${show.length}問）` : ""}</div>` +
+    show.map(q=>`<button type="button" class="qlook-item" onclick="openIds(['${q.id}'],'peek')"><b>${qCode(q)}</b>${KAISETSU[q.id] ? `<span class="pill">4段階</span>` : ""}<span>${esc(q.問題文.slice(0, 40))}</span></button>`).join("");
+}
+function openIds(ids, mode){
   session = {list: ids.map(i=>byId[i]), idx: 0, mode, results: [], t0: Date.now()};
   renderQuestion(mode === "peek", []);
   window.scrollTo(0, 0);
+}
+function openByCode(mode){
+  const el = document.getElementById("qlookIn"), text = el ? el.value : "";
+  let {ids} = parseQCodes(text);
+  if(!ids.length) ids = qCandidates(text).slice(0, 30).map(q=>q.id);
+  if(!ids.length){ qSuggest(text || " "); if(el) el.focus(); return; }
+  openIds(ids, mode);
 }
 function peekSolve(){
   const q = session.list[session.idx];
