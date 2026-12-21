@@ -207,6 +207,20 @@
   #termBox .chk{font-size:11px;color:var(--warn);border:1px solid var(--warn);border-radius:999px;padding:0 6px}
   .why{margin-top:5px;font-size:13.5px;color:var(--sub);line-height:1.6}
   .why .chk{font-size:11px;color:var(--warn);border:1px solid var(--warn);border-radius:999px;padding:0 6px;cursor:help}
+  .qlook{display:flex;gap:6px;align-items:center;margin:10px 0 4px}
+  .qlook input{flex:1;min-width:0;font-size:16px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--card);color:var(--ink)}
+  .qlook .btn{white-space:nowrap}
+  .kai{margin-top:14px;border:1px solid var(--line);border-radius:var(--r-sm);padding:12px 14px;background:var(--card2);line-height:1.7}
+  .kai-h{font-weight:700;color:var(--accent);margin-bottom:6px}
+  .kai-s{padding:8px 0;border-top:1px dashed color-mix(in srgb,var(--sub) 35%,transparent);font-size:14.5px}
+  .kai-h+.kai-s{border-top:0}
+  .kai-s>b{display:block;font-size:13px;color:var(--sub);margin-bottom:2px}
+  .kai-s>b+span{margin-right:6px}
+  .kai-s p{margin:0}
+  .kai-s dl{margin:0}.kai-s dt{font-weight:600;margin-top:4px}.kai-s dd{margin:0 0 2px 0;color:var(--ink)}
+  .kai-r{margin:4px 0}.kai-r>summary{cursor:pointer;list-style:none}.kai-r>summary::-webkit-details-marker{display:none}
+  .kai-r>summary::before{content:"▸ ";color:var(--accent)}.kai-r[open]>summary::before{content:"▾ "}
+  .kai-r>div{margin:2px 0 4px 1.1em;color:var(--ok)}
   table{border-collapse:collapse;width:100%;font-size:14px}
   td,th{border-bottom:1px solid var(--line);padding:8px 8px;text-align:left}
   .ok{color:var(--ok)} .ng{color:var(--ng)} .warn{color:var(--warn)}
@@ -723,14 +737,38 @@ function markBtn(id){
 }
 
 let EXPL = {};   // 選択肢の誤り理由 {id:{c:{番号:一言}, flag:{番号:指摘}, ex:除外}}
+let KAISETSU = {};    // 4段階の解説 {id:{正:正解の理由, 補:{番号:誤り理由の無い選択肢の説明}, 語:[[語]|[語,意味]|[語,"@用語集の語"]], 反:[[条件,答え]]}}（content/exam/kaisetsu.json）
 let DISEASES = [];  // 疾患別模試のグループ [{name, words, ids}]（content/exam/diseases.json、tools/tag_diseases.py が作る）
 let ADL = {categories: [], notes: {}};
 let NOTES = [];  // まとめノート（content/exam/notes.json、tools/build_notes.py が作る）  // 疾患ごとの ADL（content/exam/adl.json、tools/tag_adl.py が作る）
 let ASSESS = [], ASSESS_IDS = new Set();  // 評価の問題 [{name, ids}]（content/exam/assessments.json、tools/tag_assessments.py が作る）
 function whyHtml(q, num){
-  const e = EXPL[q.id]; if(!e || !e.c || !e.c[num]) return "";
+  const e = EXPL[q.id];
+  if(!e || !e.c || !e.c[num]){
+    const k = KAISETSU[q.id] && KAISETSU[q.id].補 && KAISETSU[q.id].補[num];
+    return k ? `<div class="why">${esc(k)}</div>` : "";
+  }
   const f = e.flag && (e.flag[num] || e.flag._);
   return `<div class="why">${f?`<span class="chk" title="${esc(e.flag[num]||e.flag._)}">要確認</span> `:""}${esc(e.c[num])}</div>`;
+}
+// 4段階の解説: ①正解が選べる ②なぜ正解か（誤りの理由は各選択肢の下） ③単語の意味 ④反証（条件を変えたら答えはどうなるか。タップで答え）
+function kaiHtml(q, ok){
+  const k = KAISETSU[q.id]; if(!k) return "";
+  const ans = q.正答.map(n=>`${n} ${esc(q.選択肢[n-1]||"")}`).join("、");
+  const words = (k.語||[]).map(t=>{
+    let m = t[1] || "";
+    if(m.startsWith("@")) m = (GLOSS[m.slice(1)]||{}).意味 || "";
+    else if(!m) m = (GLOSS[t[0]]||{}).意味 || "";
+    return m ? `<dt>${esc(t[0])}</dt><dd>${esc(m)}</dd>` : "";
+  }).join("");
+  const hanshou = (k.反||[]).map(r=>`<details class="kai-r"><summary>${esc(r[0])}</summary><div>→ ${esc(r[1])}</div></details>`).join("");
+  return `<section class="kai" aria-label="4段階の解説">
+    <div class="kai-h">4段階で確かめる</div>
+    <div class="kai-s"><b>① 正解が選べる</b>${ok===null?"":`<span class="${ok?"ok":"ng"}">${ok?"⭕":"✖"}</span>`} 正答 ${ans}</div>
+    <div class="kai-s"><b>② なぜ正解か</b><p>${esc(k.正||"")}</p></div>
+    ${words?`<div class="kai-s"><b>③ 単語の意味</b><dl>${words}</dl></div>`:""}
+    ${hanshou?`<div class="kai-s"><b>④ 反証（条件を変えたら）</b>${hanshou}</div>`:""}
+  </section>`;
 }
 
 // 用語集 {語: {読み, 意味, 出題数, 科目:[[科目,数]..], 初出, 最終, flag}}。解答後だけ下線＋タップで意味
@@ -849,6 +887,8 @@ async function loadAll(){
   }catch(e){ console.warn("語グラフなし", e); }
   try{ EXPL = await cfetch("exam/explanations.json"); }
   catch(e){ console.warn("誤り理由なし", e); }
+  try{ KAISETSU = await cfetch("exam/kaisetsu.json"); }
+  catch(e){ console.warn("4段階の解説なし", e); }
   try{  // 版ではなく自分の sha1 を付けて読む（タグ付けをやり直したら必ず新しいものが出るように）
     const mf = await loadManifest(), fi = (mf.files||{})["exam/diseases.json"];
     const r = await fetch(`${CONTENT}/exam/diseases.json?v=${fi ? fi.sha1 : mf.version}`);
@@ -1347,7 +1387,7 @@ function dzEvalHtml(q){
   return blocks;
 }
 
-const MODE_LABEL = {mock:"模試", sanka:"三科目模試", field:"分野別模試", disease:"疾患別模試", assess:"評価別模試", rommmt:"ROM・MMT", weak:"弱点集中", range:"範囲演習", review:"今日の復習", mark:"しおり", explain:"説明", loop:"🔁 全問正解ループ", yosou:"予想模試", fieldq:"分野", routine:"今日の問題"};
+const MODE_LABEL = {peek:"番号で開く", lookup:"番号で開く", mock:"模試", sanka:"三科目模試", field:"分野別模試", disease:"疾患別模試", assess:"評価別模試", rommmt:"ROM・MMT", weak:"弱点集中", range:"範囲演習", review:"今日の復習", mark:"しおり", explain:"説明", loop:"🔁 全問正解ループ", yosou:"予想模試", fieldq:"分野", routine:"今日の問題"};
 
 /* ================= 採点 ================= */
 function judge(q, picked){ // picked: 数値の配列
@@ -1459,7 +1499,7 @@ function home(){ if(typeof loopStopTimer==="function") loopStopTimer();
       </div></details>
   </div>`
     : todayHtml();
-  app.innerHTML = `${login}${homeTabs()}${body}`;
+  app.innerHTML = `${login}${homeTabs()}${qLookupBar()}${body}`;
   if(document.getElementById("rangeCard")) rangeChanged(true);
   if(document.getElementById("wordCard")) wordChanged(true);
 }
@@ -1590,6 +1630,41 @@ function startWeak(n){ session = {list: buildWeakSet(n), idx:0, mode:"weak", res
    ホームは3つのタブ: 「今日のN問」（毎日の決まったセット）／「問題から選ぶ」（模試・演習・暗記・復習。これまでのホームの機能）／
    「学習状況を見る」（正答率・分野のレーダー・科目別の成績・推移・記録の同期）。起動したときは「今日のN問」。
    演習から「ホームへ」で戻ると、出発したタブに戻る */
+/* ================= 番号で開く（12/22） =================
+   「58pm32」「58午後32」「第58回午前32」「５３あ３０」（IMEの全角・ひらがなのまま）を読み、その問題をすぐ開く。
+   空白や「、」で区切って何問でも。「解説を見る」は採点せずに正答と4段階の解説を出す。 */
+function parseQCodes(text){
+  const t = String(text || "").normalize("NFKC").toLowerCase().replace(/第|回|問|番|目/g, " ");
+  const ids = [], bad = [];
+  const re = /(\d{2})\s*(am|pm|あm|ぴm|午前|午後|前|後|あ|a|p)\s*(\d{1,3})/g;
+  let m;
+  while((m = re.exec(t))){
+    const ap = /^(am|あ|a|午前|前)/.test(m[2]) ? "am" : "pm";
+    let n = +m[3]; if(ap === "pm" && n > 100) n -= 100;
+    const id = `${m[1]}-${ap}-${String(n).padStart(3, "0")}`;
+    if(byId[id]){ if(!ids.includes(id)) ids.push(id); } else bad.push(m[0].replace(/\s/g, ""));
+  }
+  return {ids, bad};
+}
+function qLookupBar(){
+  return `<form class="qlook" onsubmit="event.preventDefault();openByCode('peek')" role="search">
+    <input id="qlookIn" type="search" inputmode="text" autocomplete="off" enterkeyhint="go" placeholder="番号で開く（例 58pm32、53あ30）" aria-label="問題の番号">
+    <button class="btn primary" type="submit">解説を見る</button>
+    <button class="btn" type="button" onclick="openByCode('lookup')">解く</button></form>`;
+}
+function openByCode(mode){
+  const el = document.getElementById("qlookIn");
+  const {ids, bad} = parseQCodes(el ? el.value : "");
+  if(!ids.length){ alert(bad.length ? `見つかりませんでした: ${bad.join("、")}（第50〜61回）` : "「58pm32」「53午前30」のように、回・午前か午後・番号を入れてください"); return; }
+  session = {list: ids.map(i=>byId[i]), idx: 0, mode, results: [], t0: Date.now()};
+  renderQuestion(mode === "peek", []);
+  window.scrollTo(0, 0);
+}
+function peekSolve(){
+  const q = session.list[session.idx];
+  session = {list: [q], idx: 0, mode: "lookup", results: [], t0: Date.now()};
+  renderQuestion();
+}
 let homeView = "today";
 function setHomeTab(v){ homeView = v; home(); scrollTo(0, 0); }
 function goCover(){ setHomeTab("today"); }   // ロゴを押したとき
@@ -1829,7 +1904,10 @@ function renderQuestion(showAnswer=false, picked=[]){
   const note = q.採点方式==="いずれか1つで正解" ? `<span class="pill">複数正解あり（いずれか1つ選択）</span>`
     : q.採点方式?.startsWith("正解肢") ? `<span class="pill">${q.採点方式}</span>` : "";
   const last = session.results[session.results.length-1];
-  const verdict = !showAnswer ? "" : last?.ok
+  const peek = session.mode === "peek";   // 番号で開いて解説だけ見る（解いていないので採点しない）
+  const verdict = !showAnswer ? "" : peek
+    ? `<div class="verdict">正答は ${q.正答.join("・")}</div>`
+    : last?.ok
     ? `<div class="verdict ok">⭕ 正解 <span>${q.採点方式==="いずれか1つで正解"?"（どの正答でも可）":""}</span></div>`
     : `<div class="verdict ng">✖ 不正解 <span>正答は ${q.正答.join("・")}</span></div>`;
   app.innerHTML = `
@@ -1849,11 +1927,16 @@ function renderQuestion(showAnswer=false, picked=[]){
     ${imgHtml(q)}
     ${verdict}
     <div id="choices">${choices}</div>
+    ${showAnswer?kaiHtml(q, peek ? null : !!(last&&last.ok)):""}
     ${showAnswer?dzEvalHtml(q):""}
     ${showAnswer?`<div style="margin-top:14px"><label style="font-size:13px;color:var(--sub)">📝 メモ（自動保存）
       <textarea class="memo" oninput="setNote('${q.id}',this.value)" placeholder="覚え方・間違えた理由など">${esc(S.notes[q.id]?.text||"")}</textarea></label></div>`:""}
     <div class="actions sticky">
-      ${showAnswer
+      ${showAnswer && peek
+        ? `${session.idx+1<n?`<button class="btn primary big" onclick="nextQ()">次の問題 →</button>`:""}
+           <button class="btn ${session.idx+1<n?"":"primary big"}" onclick="peekSolve()">この問題を解く</button>
+           <span class="spacer"></span><button class="btn ghost small" onclick="home()">閉じる</button>`
+        : showAnswer
         ? `<button class="btn primary big" onclick="nextQ()">${session.idx+1<n?"次の問題 →":"結果を見る"}</button>
            ${last?.ok?`<button class="btn" onclick="markUnsure('${q.id}',this)">🤔 自信なし</button>`:""}
            <span class="spacer"></span><button class="btn ghost small" onclick="quitSession()">終了</button>`
@@ -1901,6 +1984,7 @@ function skipQ(){
 }
 function nextQ(){
   loopStopTimer();
+  if(session.mode === "peek"){ if(session.idx+1 < session.list.length){ session.idx++; renderQuestion(true, []); window.scrollTo(0, 0); } else home(); return; }
   if(session.mode === "loop" && session.idx+1 >= session.list.length){ loopNextLap(); return; }
   if(session.idx+1 < session.list.length){ session.idx++; if(session.mode === "loop") loopLabel(); renderQuestion(); }
   else renderResult();
