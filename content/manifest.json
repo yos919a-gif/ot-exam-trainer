@@ -16,9 +16,9 @@
   },
   "exam/kaisetsu.json": {
    "説明": "4段階の解説（正解の理由・用語・反証）",
-   "件数": 1010,
-   "bytes": 794663,
-   "sha1": "4eba6b1e83"
+   "件数": 1037,
+   "bytes": 814345,
+   "sha1": "c4ec53a4fd"
   },
   "glossary/glossary.json": {
    "説明": "用語集（暗記カード）",
