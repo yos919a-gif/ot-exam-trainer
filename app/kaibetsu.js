@@ -137,15 +137,16 @@ window.KAIBETSU = (() => {
       <p class="qtext">${esc(q.問題文)}</p>
       ${imgHtml(q)}
       <div id="choices">${choices}</div>
-      <div class="actions sticky">
-        <button class="btn" onclick="KAIBETSU.go(-1)" ${session.idx === a ? "disabled" : ""}>← 前へ</button>
-        ${lastOfPart
-          ? `<button class="btn primary big" onclick="KAIBETSU.endPart()">${lastAll ? "解答を終えて採点する" : `${q.区分}を終える`}</button>`
-          : `<button class="btn primary big" onclick="KAIBETSU.go(1)">次へ →</button>`}
+      <div class="acts" style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
         <select aria-label="問題へ移動" onchange="KAIBETSU.jump(+this.value)">${jump}</select>
-        <span class="spacer"></span>
         <button class="btn ghost small" onclick="KAIBETSU.later()">あとで続ける</button>
         <button class="btn ghost small" onclick="KAIBETSU.quit()">ここで採点</button>
+      </div>
+      <div class="actions sticky" style="display:flex;flex-wrap:nowrap;gap:8px">
+        <button class="btn" style="flex:1" onclick="KAIBETSU.go(-1)" ${session.idx === a ? "disabled" : ""}>← 前へ</button>
+        ${lastOfPart
+          ? `<button class="btn primary" style="flex:2" onclick="KAIBETSU.endPart()">${lastAll ? "解答を終えて採点" : `${q.区分}を終える`}</button>`
+          : `<button class="btn primary" style="flex:2" onclick="KAIBETSU.go(1)">次へ →</button>`}
       </div>
     </div>`;
     window.scrollTo(0, 0);
