@@ -1,0 +1,280 @@
+// 回別模試（2026-12-28）: 第50〜61回のどれか1回を、本番と同じ問題・同じ順番で通して解き、最後にまとめて採点する
+//  - 解いている間は正誤を出さない（本番と同じ）。前の問題に戻って答えを変えられる（午前から午後へ進んだら午前には戻れない）
+//  - 制限時間（午前・午後それぞれ2時間40分）は選べる。時間が来たら午前は午後へ、午後は採点へ進む
+//  - 途中で閉じても、答えと経過時間は端末に残り、ホームの「続きから」で再開できる
+//  - 採点: 一般問題1点・実地問題（各区分の問1〜20）3点。採点除外の問題は出さず、満点からも除く（厚労省の発表と同じ扱い）
+//    合格基準は各回の厚生労働省の発表（総得点・実地問題）。午前だけ・午後だけのときは満点に比例させた目安
+//  - 記録: S.sessions に m:"kaibetsu" で1回分（午前・午後の内訳、分野別、間違えた問題の id 一覧 miss）を残す。
+//    「書き出す（JSON）」に入るので、苦手分野の集計（mock_weak.py）でも読める
+"use strict";
+window.KAIBETSU = (() => {
+  const RUN_LS = "ot-kaibetsu-run";
+  const LIMIT_MS = 160 * 60000;   // 午前・午後とも 2時間40分
+  // [総得点の基準, 満点, 実地問題の基準, 実地の満点]（厚生労働省の合格発表。満点は採点除外の分だけ280・120から減る）
+  //  第53〜61回は発表の値を確認済み。第50〜52回は同じ決め方（満点の6割以上・実地は各回の発表と同じ割合）で計算した値
+  const PASS = {
+    50: [165, 275, 41, 117], 51: [167, 278, 43, 120], 52: [167, 277, 41, 117], 53: [167, 277, 41, 117],
+    54: [165, 275, 43, 120], 55: [167, 277, 43, 120], 56: [165, 275, 41, 117], 57: [165, 275, 41, 117],
+    58: [168, 279, 43, 120], 59: [167, 277, 41, 117], 60: [168, 279, 43, 120], 61: [167, 278, 43, 120],
+  };
+  const KAIS = [61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50];
+  const WHICH = [["both", "午前・午後 通し"], ["午前", "午前だけ"], ["午後", "午後だけ"]];
+  let timer = null;
+
+  const pos = q => (q.問題番号 > 100 ? q.問題番号 - 100 : q.問題番号);
+  const pts = q => (isJitsuchi(q) ? 3 : 1);
+  const pref = () => Object.assign({kai: "60", which: "both", timed: "1"}, (S.pref && S.pref.kaibetsu) || {});
+  const loadRun = () => { try{ return JSON.parse(localStorage.getItem(RUN_LS) || "null"); }catch(e){ return null; } };
+  const clearRun = () => { try{ localStorage.removeItem(RUN_LS); }catch(e){} };
+  const active = () => !!(session && session.mode === "kaibetsu" && session.exam);
+  const fmt = ms => { const m = Math.max(0, Math.ceil(ms / 60000)); return `${Math.floor(m / 60)}時間${String(m % 60).padStart(2, "0")}分`; };
+  const listFor = (kai, which) => Q.filter(q => q.回 === +kai && (which === "both" || q.区分 === which)).sort((a, b) => a.問題番号 - b.問題番号);
+  const whichLabel = w => (WHICH.find(x => x[0] === w) || WHICH[0])[1];
+
+  function saveRun(){
+    if(!active()) return;
+    const e = session.exam;
+    try{ localStorage.setItem(RUN_LS, JSON.stringify({kai: e.kai, which: e.which, timed: e.timed, ans: e.ans, used: e.used,
+      idx: session.idx, gate: e.gate, t0: session.t0, saved: Date.now()})); }catch(err){}
+  }
+  // 今の区分で使った時間を足し込む（画面を開いている間だけ数える）
+  function tick(fromTimer){   // fromTimer: 5秒ごとの呼び出し。時間切れの判定はここでだけ行う
+    if(!active()){ stop(); return; }
+    const e = session.exam, now = Date.now();
+    if(!e.gate){
+      const part = session.list[session.idx].区分;
+      e.used[part] = (e.used[part] || 0) + (now - e.last);
+    }
+    e.last = now;
+    const el = document.getElementById("kbClock");
+    if(el && !e.gate) el.textContent = clockText();
+    if(fromTimer && e.timed && !e.gate && left() <= 0){ timeUp(); return; }
+    saveRun();
+  }
+  function stop(){ if(timer){ clearInterval(timer); timer = null; } }
+  function startTimer(){ stop(); session.exam.last = Date.now(); timer = setInterval(() => tick(true), 5000); }
+  function left(){ const e = session.exam, part = session.list[session.idx].区分; return LIMIT_MS - (e.used[part] || 0); }
+  function clockText(){
+    const e = session.exam, part = session.list[session.idx].区分;
+    return e.timed ? `⏱ ${part} 残り ${fmt(left())}` : `⏱ ${part} ${Math.floor((e.used[part] || 0) / 60000)}分`;
+  }
+
+  function begin(kai, which, timed, saved){
+    const list = listFor(kai, which);
+    if(!list.length){ alert(`第${kai}回の問題が読み込めていません`); return; }
+    session = {list, idx: saved ? Math.min(saved.idx || 0, list.length - 1) : 0, mode: "kaibetsu", results: [],
+      t0: saved ? saved.t0 : Date.now(), label: `第${kai}回 ${whichLabel(which)}`,
+      exam: {kai: +kai, which, timed: !!timed, ans: saved ? saved.ans || {} : {}, used: saved ? saved.used || {} : {}, gate: saved ? saved.gate || null : null}};
+    startTimer(); saveRun(); render();
+  }
+  function start(){
+    const g = id => document.getElementById(id);
+    const p = {kai: g("kbKai").value, which: g("kbWhich").value, timed: g("kbTimed").checked ? "1" : "0"};
+    S.pref = S.pref || {}; S.pref.kaibetsu = p; save(S);
+    const run = loadRun();
+    if(run && !confirm(`途中の回別模試（第${run.kai}回 ${whichLabel(run.which)}）があります。消して新しく始めますか？`)) return;
+    clearRun();
+    begin(p.kai, p.which, p.timed === "1", null);
+  }
+  function resume(){ const run = loadRun(); if(run) begin(run.kai, run.which, run.timed, run); }
+  function discard(){ if(confirm("途中の回別模試を消します。よろしいですか？")){ clearRun(); home(); } }
+
+  function tile(){
+    const p = pref(), run = loadRun();
+    const opt = (v, l, cur) => `<option value="${v}" ${String(v) === String(cur) ? "selected" : ""}>${l}</option>`;
+    const last = (S.sessions || []).filter(s => s.m === "kaibetsu").slice(-1)[0];
+    const runInfo = run ? (() => {
+      const n = Object.values(run.ans || {}).filter(a => a && a.length).length, tot = listFor(run.kai, run.which).length;
+      return `<div class="acts"><button class="btn primary" onclick="KAIBETSU.resume()">続きから（第${run.kai}回 ${whichLabel(run.which)}・回答 ${n}/${tot}問）</button>
+        <button class="btn small" onclick="KAIBETSU.discard()">途中の記録を消す</button></div>`;
+    })() : "";
+    return `<div class="tile c1 wide"><div class="top"><span class="ic">📋</span><h3>回別模試（過去問をそのまま）</h3></div>
+      <p>選んだ回の問題を、本番と同じ順番・図つきで通して解く。解いている間は正誤を出さず、最後にまとめて自動採点（総得点・実地・午前/午後・その回の合格基準との比較・分野別の誤答）。途中で閉じても続きから再開できます。</p>
+      ${runInfo}
+      <div class="acts">
+        <select id="kbKai" aria-label="回">${KAIS.map(k => opt(k, `第${k}回`, p.kai)).join("")}</select>
+        <select id="kbWhich" aria-label="範囲">${WHICH.map(([v, l]) => opt(v, l, p.which)).join("")}</select>
+        <label style="font-size:13px;display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="kbTimed" ${p.timed === "1" ? "checked" : ""}>本番の制限時間（各2時間40分）</label>
+        <button class="btn ${run ? "" : "primary"}" onclick="KAIBETSU.start()">はじめる</button></div>
+      ${last ? `<p class="muted" style="margin:4px 0 0">前回: 第${last.kai}回 ${whichLabel(last.which)} ${last.pt}/${last.ptMax}点（実地 ${last.jp}/${last.jMax}）${last.pass ? "合格基準に到達" : "合格基準に未達"}</p>` : ""}
+    </div>`;
+  }
+
+  /* ---------- 解く画面 ---------- */
+  function partRange(){   // 今いる区分の [最初, 最後] の idx
+    const part = session.list[session.idx].区分, L = session.list;
+    let a = session.idx, b = session.idx;
+    while(a > 0 && L[a - 1].区分 === part) a--;
+    while(b < L.length - 1 && L[b + 1].区分 === part) b++;
+    return [a, b];
+  }
+  function render(){
+    const e = session.exam;
+    if(e.gate) return renderGate();
+    const q = session.list[session.idx], picked = e.ans[q.id] || [];
+    const multi = q.選択数 >= 2, [a, b] = partRange();
+    const answered = session.list.slice(a, b + 1).filter(x => (e.ans[x.id] || []).length).length;
+    const choices = q.選択肢.map((c, i) => {
+      const num = i + 1, on = picked.includes(num);
+      return `<label class="choice${on ? " sel" : ""}" data-n="${num}"><input type="${multi ? "checkbox" : "radio"}" name="c" value="${num}" ${on ? "checked" : ""}>
+        <span class="no">${num}</span><span class="tx">${esc(c)}</span></label>`;
+    }).join("");
+    const jump = session.list.slice(a, b + 1).map((x, k) => {
+      const i = a + k, done = (e.ans[x.id] || []).length;
+      return `<option value="${i}" ${i === session.idx ? "selected" : ""}>問${pos(x)}${done ? " ✓" : " 未"}</option>`;
+    }).join("");
+    const lastOfPart = session.idx === b, lastAll = session.idx === session.list.length - 1;
+    app.innerHTML = `
+    <div class="card question-card" data-subject="${q.科目}">
+      <div class="qprog" title="${session.idx + 1} / ${session.list.length}"><i style="width:${Math.round(100 * (session.idx + 1) / session.list.length)}%"></i></div>
+      <div class="qmeta">
+        <span class="count">回別模試 第${e.kai}回 ${q.区分} 問${pos(q)}</span>
+        ${isJitsuchi(q) ? '<span class="tag j">実地(3点)</span>' : ""}
+        ${multi ? `<span class="pill">${q.選択数}つ選べ</span>` : ""}
+        <span class="pill">回答 ${answered}/${b - a + 1}</span>
+        <span style="margin-left:auto"><span class="pill" id="kbClock">${clockText()}</span></span>
+      </div>
+      <p class="qtext">${esc(q.問題文)}</p>
+      ${imgHtml(q)}
+      <div id="choices">${choices}</div>
+      <div class="actions sticky">
+        <button class="btn" onclick="KAIBETSU.go(-1)" ${session.idx === a ? "disabled" : ""}>← 前へ</button>
+        ${lastOfPart
+          ? `<button class="btn primary big" onclick="KAIBETSU.endPart()">${lastAll ? "解答を終えて採点する" : `${q.区分}を終える`}</button>`
+          : `<button class="btn primary big" onclick="KAIBETSU.go(1)">次へ →</button>`}
+        <select aria-label="問題へ移動" onchange="KAIBETSU.jump(+this.value)">${jump}</select>
+        <span class="spacer"></span>
+        <button class="btn ghost small" onclick="KAIBETSU.later()">あとで続ける</button>
+        <button class="btn ghost small" onclick="KAIBETSU.quit()">ここで採点</button>
+      </div>
+    </div>`;
+    window.scrollTo(0, 0);
+    document.querySelectorAll(".choice input").forEach(el => el.addEventListener("change", () => {
+      if(multi){ const ch = [...document.querySelectorAll(".choice input:checked")]; if(ch.length > q.選択数) el.checked = false; }
+      document.querySelectorAll(".choice").forEach(c => c.classList.toggle("sel", c.querySelector("input").checked));
+      const now = [...document.querySelectorAll(".choice input:checked")].map(x => +x.value).sort((x, y) => x - y);
+      if(now.length) e.ans[q.id] = now; else delete e.ans[q.id];
+      saveRun();
+    }));
+  }
+  function renderGate(){
+    const e = session.exam, done = session.list.filter(x => x.区分 === "午前" && (e.ans[x.id] || []).length).length;
+    const am = session.list.filter(x => x.区分 === "午前").length;
+    app.innerHTML = `<div class="card">
+      <h2>午前の部が終わりました</h2>
+      <p>午前の回答 ${done}/${am}問。答え合わせは午後のあとにまとめて出ます。午後に進むと、午前の問題には戻れません。</p>
+      ${e.timed ? `<p class="muted">午後の制限時間は2時間40分です。「午後をはじめる」を押した時から数えます。</p>` : ""}
+      <div class="acts"><button class="btn primary big" onclick="KAIBETSU.openPm()">午後をはじめる</button>
+        <button class="btn" onclick="KAIBETSU.later()">休憩してあとで続ける</button></div></div>`;
+  }
+  function go(d){ const [a, b] = partRange(), i = session.idx + d; if(i < a || i > b) return; tick(); session.idx = i; saveRun(); render(); }
+  function jump(i){ const [a, b] = partRange(); if(i < a || i > b) return; tick(); session.idx = i; saveRun(); render(); }
+  function unansweredIn(a, b){ return session.list.slice(a, b + 1).filter(x => !(session.exam.ans[x.id] || []).length).length; }
+  function endPart(force){
+    tick();
+    const [a, b] = partRange(), n = unansweredIn(a, b), part = session.list[session.idx].区分;
+    if(!force && n && !confirm(`${part}に未回答が${n}問あります。${part}を終えますか？（未回答は不正解になります）`)) return;
+    if(b < session.list.length - 1){ session.idx = b + 1; session.exam.gate = "午後"; saveRun(); render(); }
+    else finish();
+  }
+  function openPm(){ session.exam.gate = null; session.exam.last = Date.now(); saveRun(); render(); }
+  function timeUp(){
+    const part = session.list[session.idx].区分;
+    alert(`${part}の制限時間になりました。${partRange()[1] < session.list.length - 1 ? "午後へ進みます。" : "採点します。"}`);
+    endPart(true);
+  }
+  function later(){ tick(); saveRun(); stop(); home(); }
+  function quit(){
+    const n = unansweredIn(0, session.list.length - 1);
+    if(!confirm(`ここで採点しますか？${n ? `未回答の${n}問は不正解になります。` : ""}`)) return;
+    tick(); finish();
+  }
+
+  /* ---------- 採点 ---------- */
+  function tally(list, resOf){
+    let pt = 0, ptMax = 0, jp = 0, jMax = 0, ok = 0;
+    for(const q of list){ const w = pts(q), r = resOf[q.id]; ptMax += w; if(isJitsuchi(q)) jMax += w;
+      if(r && r.ok){ pt += w; ok++; if(isJitsuchi(q)) jp += w; } }
+    return {pt, ptMax, jp, jMax, ok, n: list.length};
+  }
+  function finish(){
+    stop();
+    const e = session.exam, now = Date.now(), s = store();
+    const results = session.list.map(q => { const picked = e.ans[q.id] || []; return {id: q.id, ok: picked.length ? judge(q, picked) : false, picked, skip: !picked.length}; });
+    results.forEach(r => { (s.attempts[r.id] = s.attempts[r.id] || []).push({t: now, ok: r.ok ? 1 : 0, m: "kaibetsu"}); srsUpdate(r.id, r.ok); });
+    const resOf = Object.fromEntries(results.map(r => [r.id, r]));
+    const all = tally(session.list, resOf);
+    const am = tally(session.list.filter(q => q.区分 === "午前"), resOf), pm = tally(session.list.filter(q => q.区分 === "午後"), resOf);
+    const P = PASS[e.kai], official = e.which === "both" && P && P[1] === all.ptMax && P[3] === all.jMax;
+    const ptNeed = official ? P[0] : Math.ceil(all.ptMax * 0.6);
+    const jNeed = official ? P[2] : Math.ceil(all.jMax * (P ? P[2] / P[3] : 43 / 120));
+    const pass = all.pt >= ptNeed && all.jp >= jNeed;
+    const bySub = {};
+    results.forEach(r => { const k = byId[r.id].科目; (bySub[k] = bySub[k] || [0, 0]); bySub[k][1]++; if(r.ok) bySub[k][0]++; });
+    const byField = {};
+    results.forEach(r => { const q = byId[r.id], f = (QFIELD[q.id] || "（分野なし）") + (pos(q) <= 50 ? "（専門）" : "（専門基礎）");
+      (byField[f] = byField[f] || [0, 0]); byField[f][1]++; if(r.ok) byField[f][0]++; });
+    const mins = Math.round(((e.used["午前"] || 0) + (e.used["午後"] || 0)) / 60000);
+    const rec = {t: now, m: "kaibetsu", kai: e.kai, which: e.which, timed: e.timed ? 1 : 0, n: all.n, ok: all.ok,
+      pt: all.pt, ptMax: all.ptMax, jp: all.jp, jMax: all.jMax, ptNeed, jNeed, official: official ? 1 : 0, pass, mins,
+      am: e.which !== "午後" ? am : null, pm: e.which !== "午前" ? pm : null, sub: bySub, field: byField,
+      miss: results.filter(r => !r.ok).map(r => r.id), skip: results.filter(r => r.skip).length};
+    (s.sessions = s.sessions || []).push(rec);
+    save(s);
+    clearRun();
+    session = {list: session.list, idx: 0, mode: "kaibetsu", label: session.label, results, t0: session.t0, logged: true, rec};
+    renderResult();
+  }
+  function renderResult(){
+    const r = session.rec, res = session.results;
+    const okPct = r.n ? Math.round(100 * r.ok / r.n) : 0;
+    const diff = (have, need) => have >= need ? `<span class="ok">基準まで余裕 ${have - need}点</span>` : `<span class="ng">あと${need - have}点</span>`;
+    const partRow = (name, t) => t ? `<tr><td>${name}</td><td>${t.pt}/${t.ptMax}</td><td>${t.jp}/${t.jMax}</td><td>${t.ok}/${t.n}</td><td>${t.n ? Math.round(100 * t.ok / t.n) : 0}%</td></tr>` : "";
+    const fieldRows = Object.entries(r.field).map(([k, v]) => [k, v[1] - v[0], v[1]]).filter(x => x[1] > 0)
+      .sort((x, y) => y[1] - x[1] || x[1] / x[2] - y[1] / y[2])
+      .map(([k, m, n]) => `<tr><td>${esc(k)}</td><td><b>${m}</b></td><td>${n}</td><td>${Math.round(100 * (n - m) / n)}%</td></tr>`).join("");
+    const subRows = Object.entries(r.sub).sort((x, y) => x[1][0] / x[1][1] - y[1][0] / y[1][1])
+      .map(([k, v]) => `<tr data-subject="${k}"><td>${k}</td><td>${v[0]}/${v[1]}</td><td>${Math.round(100 * v[0] / v[1])}%</td></tr>`).join("");
+    const wrong = res.filter(x => !x.ok).map(x => { const q = byId[x.id];
+      return `<tr><td><button class="btn small" onclick="KAIBETSU.review('${q.id}')">${q.区分}${pos(q)}</button></td><td>${esc(q.問題文.slice(0, 40))}…</td>
+        <td>正答 ${q.正答.join("・")}</td><td>${x.picked.length ? "あなた " + x.picked.join("・") : "未回答"}</td></tr>`; }).join("");
+    app.innerHTML = `
+    <div class="card">
+      <div class="score">
+        <div class="ring">${ringSvg(okPct)}<div class="val"><div><b>${okPct}%</b><span>正答率</span></div></div></div>
+        <div><h2>回別模試 第${r.kai}回（${whichLabel(r.which)}）の結果</h2>
+          <div class="verdict ${r.pass ? "ok" : "ng"}" style="display:inline-flex">${r.pass ? "🎉 合格基準に到達" : "合格基準に未達"}<span>${r.n}問中 ${r.ok}問 正解・${r.mins}分</span></div></div>
+      </div>
+      <div class="grid" style="margin-top:14px">
+        <div class="stat">総得点 <b>${r.pt}</b> / ${r.ptMax}<br><small>基準 ${r.ptNeed}点以上・${diff(r.pt, r.ptNeed)}</small></div>
+        <div class="stat">実地問題 <b>${r.jp}</b> / ${r.jMax}<br><small>基準 ${r.jNeed}点以上・${diff(r.jp, r.jNeed)}</small></div>
+        <div class="stat">正答 <b>${r.ok}</b> / ${r.n}${r.skip ? `<br><small>うち未回答 ${r.skip}問</small>` : ""}</div>
+        <div class="stat">所要 <b>${r.mins}</b>分</div>
+      </div>
+      <p style="color:var(--sub);font-size:12px">${r.official
+        ? `※配点は一般問題1点・実地問題（問1〜20）3点。合格基準は第${r.kai}回の厚生労働省の発表（総得点${r.ptNeed}点以上／${r.ptMax}点、実地問題${r.jNeed}点以上／${r.jMax}点）。採点除外の問題は満点から除いています。`
+        : `※午前だけ・午後だけのときは、その回の合格基準を満点に比例させた目安です。`}</p>
+      <h3>午前・午後</h3>
+      <table><tr><th></th><th>得点</th><th>実地</th><th>正答</th><th>正答率</th></tr>${partRow("午前", r.am)}${partRow("午後", r.pm)}</table>
+      ${fieldRows ? `<h3>分野別の誤答（多い順）</h3><table><tr><th>分野</th><th>間違い</th><th>出題</th><th>正答率</th></tr>${fieldRows}</table>` : ""}
+      <h3>科目別（弱い順）</h3><table>${subRows}</table>
+      ${wrong ? `<h3>間違えた問題（番号を押すと解説）</h3><div class="table-scroll"><table>${wrong}</table></div>` : ""}
+      <div style="margin-top:12px">
+        <button class="btn primary" onclick="home()">ホームへ</button>
+        ${wrong ? `<button class="btn" onclick="KAIBETSU.review()">間違えた問題の解説を順に見る</button>
+        <button class="btn" onclick="retryWrong()">間違いだけ再挑戦</button><button class="btn" onclick="printWrong()">🖨 間違えた問題を印刷</button>` : ""}
+        <button class="btn" onclick="exportProgress()">書き出す（JSON）</button>
+      </div>
+    </div>`;
+    window.scrollTo(0, 0);
+  }
+  function review(id){
+    const ids = session.results.filter(x => !x.ok).map(x => x.id);
+    const start = id ? Math.max(0, ids.indexOf(id)) : 0;
+    session = {list: ids.map(i => byId[i]), idx: start, mode: "peek", results: [], t0: Date.now()};
+    renderQuestion(true, []);
+    window.scrollTo(0, 0);
+  }
+
+  return {tile, start, resume, discard, render, go, jump, endPart, openPm, later, quit, review, renderResult, stop, active, PASS};
+})();
