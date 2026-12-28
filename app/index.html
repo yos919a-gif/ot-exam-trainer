@@ -619,6 +619,7 @@ body:has(.loopbar) #app{padding-bottom:110px}
 <script src="drill.js"></script>
 <script src="kin.js"></script>
 <script src="agaki.js"></script>
+<script src="kaibetsu.js"></script>
 <script src="print.js"></script>
 <script>
 "use strict";
@@ -1394,7 +1395,7 @@ function dzEvalHtml(q){
   return blocks;
 }
 
-const MODE_LABEL = {peek:"番号で開く", lookup:"番号で開く", mock:"模試", sanka:"三科目模試", field:"分野別模試", disease:"疾患別模試", assess:"評価別模試", rommmt:"ROM・MMT", weak:"弱点集中", range:"範囲演習", review:"今日の復習", mark:"しおり", explain:"説明", loop:"🔁 全問正解ループ", yosou:"予想模試", fieldq:"分野", routine:"今日の問題"};
+const MODE_LABEL = {peek:"番号で開く", lookup:"番号で開く", mock:"模試", sanka:"三科目模試", field:"分野別模試", disease:"疾患別模試", assess:"評価別模試", rommmt:"ROM・MMT", weak:"弱点集中", range:"範囲演習", review:"今日の復習", mark:"しおり", explain:"説明", loop:"🔁 全問正解ループ", yosou:"予想模試", kaibetsu:"回別模試", fieldq:"分野", routine:"今日の問題"};
 
 /* ================= 採点 ================= */
 function judge(q, picked){ // picked: 数値の配列
@@ -1419,7 +1420,7 @@ function ringSvg(pct){ // 正答率の輪
       stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}"/></svg>`;
 }
 function barCls(p){ return p===null ? "" : p<50 ? "lo" : p<70 ? "mid" : "hi"; } // 科目の成績バーの色（50%未満・70%未満・それ以上）
-function home(){ if(typeof loopStopTimer==="function") loopStopTimer();
+function home(){ if(typeof loopStopTimer==="function") loopStopTimer(); if(window.KAIBETSU) KAIBETSU.stop();
   session = null; wsess = null; if(window.DRILL) DRILL.reset(); if(window.PRINT) PRINT.reset(); if(window.KIN) KIN.reset(); if(window.AGAKI) AGAKI.reset();
   const s = store();
   const answered = Object.keys(s.attempts).length;
@@ -1445,6 +1446,7 @@ function home(){ if(typeof loopStopTimer==="function") loopStopTimer();
   </div>
   <div class="sec">模試・演習 <span style="margin-left:auto"><button class="btn small ${lookupOn()?"primary":""}" onclick="toggleLookup()" title="オンにすると、解答する前から問題文・選択肢の用語に下線が出て、タップで意味を見られます">📖 用語を見ながら解く: ${lookupOn()?"オン":"オフ"}</button></span></div>
   <div class="tiles">
+    ${window.KAIBETSU ? KAIBETSU.tile() : ""}
     ${BLUEPRINT && Object.keys(QFIELD).length ? `<div class="tile c1"><div class="top"><span class="ic">🎯</span><h3>予想模試</h3></div>
       <p>過去12回の「何番に何の分野が出たか」の設計図どおりに並べる本番型。各番号には同じ区分の過去問から、まだ解いていない問題・間違えた問題を優先して入れる。</p>
       <div class="acts"><button class="btn primary" onclick="startYosou(2)">本番型 200問</button><button class="btn" onclick="startYosou(1)">午前だけ 100問</button></div></div>` : ""}
@@ -1921,6 +1923,7 @@ function lookupBtn(){
   return `<button class="mark ${on?"on":""}" onclick="toggleLookup()" title="解答する前から用語の意味を見られるようにする">📖 用語${on?"を見ながら":"は解答後"}</button>`;
 }
 function renderQuestion(showAnswer=false, picked=[]){
+  if(session && session.mode === "kaibetsu" && session.exam && window.KAIBETSU) return KAIBETSU.render();   // 回別模試は本番形式の画面（kaibetsu.js）
   const q = session.list[session.idx];
   const multi = q.選択数 >= 2;
   const n = session.list.length;
@@ -2135,6 +2138,7 @@ function startRetryOne(id){
 }
 
 function renderResult(){
+  if(session.rec && window.KAIBETSU) return KAIBETSU.renderResult();
   const res = session.results;
   const okN = res.filter(r=>r.ok).length;
   // 実地3点換算
@@ -2236,7 +2240,7 @@ function fmtDay(t){ const d = new Date(t); return `${d.getMonth()+1}/${d.getDate
 function renderTrend(){
   session = null;
   // ① 模試の得点率（実地3点換算）
-  const mocks = S.sessions.filter(s=>s.m==="mock");
+  const mocks = S.sessions.filter(s=>s.m==="mock" || s.m==="kaibetsu");
   const mp = mocks.map(s=>({x: fmtDay(s.t), y: 100*s.pt/s.ptMax,
     tip: `<b>${fmtDay(s.t)} 模試 ${s.n}問</b><br>得点 ${s.pt}/${s.ptMax}（${Math.round(100*s.pt/s.ptMax)}%）<br>実地 ${s.jp}/${s.jMax}（足切り${s.jNeed}）<br>${s.pass?"✅ 合格ライン到達":"❌ 合格ライン未達"}`}));
   const mockRows = mocks.slice().reverse().map(s=>`<tr><td>${new Date(s.t).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}</td>
