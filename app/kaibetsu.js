@@ -6,9 +6,14 @@
 //    合格基準は各回の厚生労働省の発表（総得点・実地問題）。午前だけ・午後だけのときは満点に比例させた目安
 //  - 記録: S.sessions に m:"kaibetsu" で1回分（午前・午後の内訳、分野別、間違えた問題の id 一覧 miss）を残す。
 //    「書き出す（JSON）」に入るので、苦手分野の集計（mock_weak.py）でも読める
+//  - 内訳（12/30）: 午前・午後それぞれ 問1〜20（実地3点）・21〜50・51〜74・75〜100 の点数を blocks に残す
+//  - 無限モード（12/30）: 1周目で間違えた問題を順番を混ぜて出し直し、全問正解するまで周を重ねる（2周目〜）。
+//    問題ごとに間違えた回数（1周目を含む）を rec.inf.miss に残し、解答は attempts に m:"kaibetsu2" で残す。
+//    途中で閉じても localStorage "ot-kaibetsu-inf" から続きができる
 "use strict";
 window.KAIBETSU = (() => {
-  const RUN_LS = "ot-kaibetsu-run";
+  const RUN_LS = "ot-kaibetsu-run", INF_LS = "ot-kaibetsu-inf";
+  const BLOCKS = [["1-20", 1, 20], ["21-50", 21, 50], ["51-74", 51, 74], ["75-100", 75, 100]];
   const LIMIT_MS = 160 * 60000;   // 午前・午後とも 2時間40分
   // [総得点の基準, 満点, 実地問題の基準, 実地の満点]（厚生労働省の合格発表。満点は採点除外の分だけ280・120から減る）
   //  第53〜61回は発表の値を確認済み。第50〜52回は同じ決め方（満点の6割以上・実地は各回の発表と同じ割合）で計算した値
@@ -23,7 +28,7 @@ window.KAIBETSU = (() => {
 
   const pos = q => (q.問題番号 > 100 ? q.問題番号 - 100 : q.問題番号);
   const pts = q => (isJitsuchi(q) ? 3 : 1);
-  const pref = () => Object.assign({kai: "60", which: "both", timed: "1"}, (S.pref && S.pref.kaibetsu) || {});
+  const pref = () => Object.assign({kai: "60", which: "both", timed: "1", inf: "1"}, (S.pref && S.pref.kaibetsu) || {});
   const loadRun = () => { try{ return JSON.parse(localStorage.getItem(RUN_LS) || "null"); }catch(e){ return null; } };
   const clearRun = () => { try{ localStorage.removeItem(RUN_LS); }catch(e){} };
   const active = () => !!(session && session.mode === "kaibetsu" && session.exam);
@@ -34,7 +39,7 @@ window.KAIBETSU = (() => {
   function saveRun(){
     if(!active()) return;
     const e = session.exam;
-    try{ localStorage.setItem(RUN_LS, JSON.stringify({kai: e.kai, which: e.which, timed: e.timed, ans: e.ans, used: e.used,
+    try{ localStorage.setItem(RUN_LS, JSON.stringify({kai: e.kai, which: e.which, timed: e.timed, inf: e.inf, ans: e.ans, used: e.used,
       idx: session.idx, gate: e.gate, t0: session.t0, saved: Date.now()})); }catch(err){}
   }
   // 今の区分で使った時間を足し込む（画面を開いている間だけ数える）
@@ -64,12 +69,12 @@ window.KAIBETSU = (() => {
     if(!list.length){ alert(`第${kai}回の問題が読み込めていません`); return; }
     session = {list, idx: saved ? Math.min(saved.idx || 0, list.length - 1) : 0, mode: "kaibetsu", results: [],
       t0: saved ? saved.t0 : Date.now(), label: `第${kai}回 ${whichLabel(which)}`,
-      exam: {kai: +kai, which, timed: !!timed, ans: saved ? saved.ans || {} : {}, used: saved ? saved.used || {} : {}, gate: saved ? saved.gate || null : null}};
+      exam: {kai: +kai, which, timed: !!timed, inf: saved ? saved.inf !== false : pref().inf === "1", ans: saved ? saved.ans || {} : {}, used: saved ? saved.used || {} : {}, gate: saved ? saved.gate || null : null}};
     startTimer(); saveRun(); render();
   }
   function start(){
     const g = id => document.getElementById(id);
-    const p = {kai: g("kbKai").value, which: g("kbWhich").value, timed: g("kbTimed").checked ? "1" : "0"};
+    const p = {kai: g("kbKai").value, which: g("kbWhich").value, timed: g("kbTimed").checked ? "1" : "0", inf: g("kbInf").checked ? "1" : "0"};
     S.pref = S.pref || {}; S.pref.kaibetsu = p; save(S);
     const run = loadRun();
     if(run && !confirm(`途中の回別模試（第${run.kai}回 ${whichLabel(run.which)}）があります。消して新しく始めますか？`)) return;
@@ -90,11 +95,12 @@ window.KAIBETSU = (() => {
     })() : "";
     return `<div class="tile c1 wide"><div class="top"><span class="ic">📋</span><h3>回別模試（過去問をそのまま）</h3></div>
       <p>選んだ回の問題を、本番と同じ順番・図つきで通して解く。解いている間は正誤を出さず、最後にまとめて自動採点（総得点・実地・午前/午後・その回の合格基準との比較・分野別の誤答）。途中で閉じても続きから再開できます。</p>
-      ${runInfo}
+      ${runInfo}${infInfo()}
       <div class="acts">
         <select id="kbKai" aria-label="回">${KAIS.map(k => opt(k, `第${k}回`, p.kai)).join("")}</select>
         <select id="kbWhich" aria-label="範囲">${WHICH.map(([v, l]) => opt(v, l, p.which)).join("")}</select>
         <label style="font-size:13px;display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="kbTimed" ${p.timed === "1" ? "checked" : ""}>本番の制限時間（各2時間40分）</label>
+        <label style="font-size:13px;display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="kbInf" ${p.inf === "1" ? "checked" : ""}>終わったら無限モード（2周目〜）に入る</label>
         <button class="btn ${run ? "" : "primary"}" onclick="KAIBETSU.start()">はじめる</button></div>
       ${last ? `<p class="muted" style="margin:4px 0 0">前回: 第${last.kai}回 ${whichLabel(last.which)} ${last.pt}/${last.ptMax}点（実地 ${last.jp}/${last.jMax}）${last.pass ? "合格基準に到達" : "合格基準に未達"}</p>` : ""}
     </div>`;
@@ -216,15 +222,23 @@ window.KAIBETSU = (() => {
     results.forEach(r => { const q = byId[r.id], f = (QFIELD[q.id] || "（分野なし）") + (pos(q) <= 50 ? "（専門）" : "（専門基礎）");
       (byField[f] = byField[f] || [0, 0]); byField[f][1]++; if(r.ok) byField[f][0]++; });
     const mins = Math.round(((e.used["午前"] || 0) + (e.used["午後"] || 0)) / 60000);
+    const blocks = {};
+    for(const part of ["午前", "午後"]){
+      const L = session.list.filter(q => q.区分 === part); if(!L.length) continue;
+      blocks[part] = {};
+      for(const [k, a, b] of BLOCKS){ const t = tally(L.filter(q => pos(q) >= a && pos(q) <= b), resOf); blocks[part][k] = [t.pt, t.ptMax]; }
+    }
     const rec = {t: now, m: "kaibetsu", kai: e.kai, which: e.which, timed: e.timed ? 1 : 0, n: all.n, ok: all.ok,
       pt: all.pt, ptMax: all.ptMax, jp: all.jp, jMax: all.jMax, ptNeed, jNeed, official: official ? 1 : 0, pass, mins,
       am: e.which !== "午後" ? am : null, pm: e.which !== "午前" ? pm : null, sub: bySub, field: byField,
-      miss: results.filter(r => !r.ok).map(r => r.id), skip: results.filter(r => r.skip).length};
+      blocks, miss: results.filter(r => !r.ok).map(r => r.id), skip: results.filter(r => r.skip).length,
+      pk: Object.fromEntries(results.filter(r => !r.ok && r.picked.length).map(r => [r.id, r.picked]))};
     (s.sessions = s.sessions || []).push(rec);
     save(s);
     clearRun();
     session = {list: session.list, idx: 0, mode: "kaibetsu", label: session.label, results, t0: session.t0, logged: true, rec};
-    renderResult();
+    if(e.inf && rec.miss.length) infStart(rec);
+    else renderResult();
   }
   function renderResult(){
     const r = session.rec, res = session.results;
@@ -257,12 +271,14 @@ window.KAIBETSU = (() => {
         : `※午前だけ・午後だけのときは、その回の合格基準を満点に比例させた目安です。`}</p>
       <h3>午前・午後</h3>
       <table><tr><th></th><th>得点</th><th>実地</th><th>正答</th><th>正答率</th></tr>${partRow("午前", r.am)}${partRow("午後", r.pm)}</table>
+      ${blocksHtml(r)}
       ${fieldRows ? `<h3>分野別の誤答（多い順）</h3><table><tr><th>分野</th><th>間違い</th><th>出題</th><th>正答率</th></tr>${fieldRows}</table>` : ""}
       <h3>科目別（弱い順）</h3><table>${subRows}</table>
       ${wrong ? `<h3>間違えた問題（番号を押すと解説）</h3><div class="table-scroll"><table>${wrong}</table></div>` : ""}
       <div style="margin-top:12px">
         <button class="btn primary" onclick="home()">ホームへ</button>
-        ${wrong ? `<button class="btn" onclick="KAIBETSU.review()">間違えた問題の解説を順に見る</button>
+        ${wrong ? `<button class="btn primary" onclick="KAIBETSU.infFromResult()">無限モード（2周目）をはじめる</button>
+        <button class="btn" onclick="KAIBETSU.review()">間違えた問題の解説を順に見る</button>
         <button class="btn" onclick="retryWrong()">間違いだけ再挑戦</button><button class="btn" onclick="printWrong()">🖨 間違えた問題を印刷</button>` : ""}
         <button class="btn" onclick="exportProgress()">書き出す（JSON）</button>
       </div>
@@ -277,5 +293,87 @@ window.KAIBETSU = (() => {
     window.scrollTo(0, 0);
   }
 
-  return {tile, start, resume, discard, render, go, jump, endPart, openPm, later, quit, review, renderResult, stop, active, PASS};
+  /* ---------- 内訳（問1〜20・21〜50・51〜74・75〜100） ---------- */
+  function blocksHtml(r){
+    if(!r.blocks) return "";
+    const parts = Object.keys(r.blocks);
+    const cell = v => v ? `${v[0]}/${v[1]}` : "-";
+    const sum = k => parts.reduce((a, p) => [a[0] + r.blocks[p][k][0], a[1] + r.blocks[p][k][1]], [0, 0]);
+    const row = (name, get) => `<tr><td>${name}</td>${BLOCKS.map(([k]) => `<td>${cell(get(k))}</td>`).join("")}</tr>`;
+    return `<h3>問題番号ごとの点数</h3><div class="table-scroll"><table>
+      <tr><th></th><th>問1〜20<br><small>実地3点</small></th><th>問21〜50</th><th>問51〜74</th><th>問75〜100</th></tr>
+      ${parts.map(p => row(p, k => r.blocks[p][k])).join("")}
+      ${parts.length > 1 ? row("計", sum) : ""}</table></div>
+      <p class="muted" style="font-size:12px">1日の満点は280点（午前140・午後140）。採点除外の問題がある回は、その分を満点から除いています（この回は${r.ptMax}点満点）。</p>`;
+  }
+
+  /* ---------- 無限モード（2周目〜）: 間違えた問題を全問正解するまで ---------- */
+  const loadInf = () => { try{ return JSON.parse(localStorage.getItem(INF_LS) || "null"); }catch(e){ return null; } };
+  const saveInf = st => { try{ localStorage.setItem(INF_LS, JSON.stringify(st)); }catch(e){} };
+  const recOf = t => (store().sessions || []).find(x => x.m === "kaibetsu" && x.t === t);
+  function infInfo(){
+    const st = loadInf(); if(!st) return "";
+    return `<div class="acts"><button class="btn primary" onclick="KAIBETSU.infResume()">無限モードの続き（第${st.kai}回 ${st.lap}周目・残り ${st.queue.length - st.idx}問）</button>
+      <button class="btn small" onclick="KAIBETSU.infDiscard()">無限モードをやめる</button></div>`;
+  }
+  function infStart(rec){
+    const miss = {}; rec.miss.forEach(id => miss[id] = 1);   // 1周目の間違いを1回と数える
+    const st = {t: rec.t, kai: rec.kai, lap: 2, queue: shuffle(rec.miss.slice()), idx: 0, wrong: [], miss};
+    saveInf(st); infUpdateRec(st, false); infOpen(st);
+  }
+  function infFromResult(){ const r = session && session.rec; if(r) infStart(r); }
+  function infResume(){ const st = loadInf(); if(st) infOpen(st); }
+  function infDiscard(){ if(confirm("無限モードの途中経過を消します（間違えた回数の記録は残ります）。よろしいですか？")){ try{ localStorage.removeItem(INF_LS); }catch(e){} home(); } }
+  function infOpen(st){
+    stop();
+    const list = st.queue.map(i => byId[i]).filter(Boolean);
+    session = {list, idx: Math.min(st.idx, list.length - 1), mode: "kbinf", results: [], t0: Date.now(), inf: st};
+    if(st.idx >= list.length){ infNext(); return; }   // 周の最後の問題に答えたところで閉じていた
+    infLabel(); renderQuestion(); window.scrollTo(0, 0);
+  }
+  function infLabel(){ const st = session.inf; session.label = `第${st.kai}回 ${st.lap}周目（この周 ${st.queue.length}問）`; }
+  function infUpdateRec(st, done){
+    const r = recOf(st.t); if(!r) return;
+    r.inf = {laps: st.lap, miss: st.miss, done: done ? 1 : 0, t: Date.now()};
+    save(store());
+  }
+  // submitQ / skipQ から呼ぶ（index.html）
+  function infAnswer(id, ok){
+    const st = session.inf; if(!st) return;
+    if(!ok){ st.miss[id] = (st.miss[id] || 1) + 1; if(!st.wrong.includes(id)) st.wrong.push(id); }
+    st.idx = session.idx + 1; saveInf(st); infUpdateRec(st, false);
+  }
+  // nextQ で周の最後まで来たとき（index.html）
+  function infNext(){
+    const st = session.inf;
+    if(session.idx + 1 < session.list.length){ session.idx++; st.idx = session.idx; saveInf(st); renderQuestion(); return; }
+    if(!st.wrong.length){ infUpdateRec(st, true); try{ localStorage.removeItem(INF_LS); }catch(e){} infDone(st); return; }
+    st.lap++; st.queue = shuffle(st.wrong.slice()); st.wrong = []; st.idx = 0;
+    saveInf(st); infUpdateRec(st, false); infOpen(st);
+  }
+  function infQuit(){ const st = session.inf; if(st){ st.idx = session.idx + (session.view && session.view.showAnswer ? 1 : 0); saveInf(st); } home(); }
+  function infDone(st){
+    const r = recOf(st.t);
+    const rows = Object.entries(st.miss).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([id, n]) => { const q = byId[id];
+      return `<tr><td><button class="btn small" onclick="openIds(['${id}'],'peek')">${q.区分}${pos(q)}</button></td><td>${esc(q.問題文.slice(0, 36))}…</td><td><b>${n}</b>回</td></tr>`; }).join("");
+    app.innerHTML = `<div class="card">
+      <h2>🎉 第${st.kai}回 無限モード完了</h2>
+      <p>${st.lap}周目で、1周目に間違えた${Object.keys(st.miss).length}問をすべて正解しました。</p>
+      ${r ? `<p>1周目の得点: <b>${r.pt}</b> / ${r.ptMax}（実地 ${r.jp} / ${r.jMax}）</p>${blocksHtml(r)}` : ""}
+      <h3>間違えた回数（1周目を含む・多い順）</h3><div class="table-scroll"><table>${rows}</table></div>
+      <div style="margin-top:12px"><button class="btn primary" onclick="home()">ホームへ</button>
+        ${r ? `<button class="btn" onclick="KAIBETSU.showRec(${r.t})">1周目の結果を見る</button>` : ""}
+        <button class="btn" onclick="exportProgress()">書き出す（JSON）</button></div></div>`;
+    window.scrollTo(0, 0);
+  }
+  function showRec(t){
+    const r = recOf(t); if(!r) return;
+    const list = listFor(r.kai, r.which), miss = new Set(r.miss || []);
+    const results = list.map(q => ({id: q.id, ok: !miss.has(q.id), picked: (r.pk || {})[q.id] || [], skip: miss.has(q.id) && !(r.pk || {})[q.id]}));
+    session = {list, idx: 0, mode: "kaibetsu", label: `第${r.kai}回`, results, t0: r.t, logged: true, rec: r};
+    renderResult();
+  }
+
+  return {tile, start, resume, discard, render, go, jump, endPart, openPm, later, quit, review, renderResult, stop, active, PASS,
+          infAnswer, infNext, infQuit, infFromResult, infResume, infDiscard, showRec, active_inf: () => !!(session && session.mode === "kbinf")};
 })();
