@@ -167,12 +167,34 @@ window.KAIBETSU = (() => {
       saveRun();
     }));
   }
+  // 区分ひとつ分の採点（午前が終わったところで出す）
+  function partScore(part){
+    const e = session.exam, L = session.list.filter(q => q.区分 === part);
+    const resOf = Object.fromEntries(L.map(q => { const p = e.ans[q.id] || []; return [q.id, {ok: p.length ? judge(q, p) : false}]; }));
+    const t = tally(L, resOf), bl = {}, fld = {};
+    for(const [k, a, b] of BLOCKS){ const x = tally(L.filter(q => pos(q) >= a && pos(q) <= b), resOf); bl[k] = [x.pt, x.ptMax]; }
+    L.forEach(q => { const f = (QFIELD[q.id] || "（分野なし）") + (pos(q) <= 50 ? "（専門）" : "（専門基礎）"); (fld[f] = fld[f] || [0, 0]); fld[f][1]++; if(resOf[q.id].ok) fld[f][0]++; });
+    return Object.assign(t, {blocks: bl, field: fld});
+  }
+  function partScoreHtml(part, t){
+    const f = Object.entries(t.field).map(([k, v]) => [k, v[1] - v[0], v[1]]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+    return `<div class="grid" style="margin-top:10px">
+        <div class="stat">${part}の得点 <b>${t.pt}</b> / ${t.ptMax}</div>
+        <div class="stat">うち実地 <b>${t.jp}</b> / ${t.jMax}</div>
+        <div class="stat">正答 <b>${t.ok}</b> / ${t.n}</div></div>
+      <div class="table-scroll"><table><tr><th>問1〜20<br><small>実地3点</small></th><th>問21〜50</th><th>問51〜74</th><th>問75〜100</th></tr>
+        <tr>${BLOCKS.map(([k]) => `<td>${t.blocks[k][0]}/${t.blocks[k][1]}</td>`).join("")}</tr></table></div>
+      ${f.length ? `<p style="font-size:13px">分野別の誤答: ${f.map(([k, m, n]) => `${esc(k)} ${m}/${n}`).join("、")}</p>` : ""}`;
+  }
   function renderGate(){
     const e = session.exam, done = session.list.filter(x => x.区分 === "午前" && (e.ans[x.id] || []).length).length;
     const am = session.list.filter(x => x.区分 === "午前").length;
+    const t = partScore("午前");
     app.innerHTML = `<div class="card">
       <h2>午前の部が終わりました</h2>
-      <p>午前の回答 ${done}/${am}問。答え合わせは午後のあとにまとめて出ます。午後に進むと、午前の問題には戻れません。</p>
+      <h3>午前の採点</h3>
+      ${partScoreHtml("午前", t)}
+      <p>午前の回答 ${done}/${am}問。どの問題を間違えたかは、午後のあとにまとめて出ます。午後に進むと、午前の問題には戻れません。</p>
       ${e.timed ? `<p class="muted">午後の制限時間は2時間40分です。「午後をはじめる」を押した時から数えます。</p>` : ""}
       <div class="acts"><button class="btn primary big" onclick="KAIBETSU.openPm()">午後をはじめる</button>
         <button class="btn" onclick="KAIBETSU.later()">休憩してあとで続ける</button></div></div>`;
@@ -266,6 +288,8 @@ window.KAIBETSU = (() => {
       <div class="grid" style="margin-top:14px">
         <div class="stat">総得点 <b>${r.pt}</b> / ${r.ptMax}<br><small>基準 ${r.ptNeed}点以上・${diff(r.pt, r.ptNeed)}</small></div>
         <div class="stat">実地問題 <b>${r.jp}</b> / ${r.jMax}<br><small>基準 ${r.jNeed}点以上・${diff(r.jp, r.jNeed)}</small></div>
+        ${r.am ? `<div class="stat">午前 <b>${r.am.pt}</b> / ${r.am.ptMax}<br><small>実地 ${r.am.jp}/${r.am.jMax}・正答 ${r.am.ok}/${r.am.n}</small></div>` : ""}
+        ${r.pm ? `<div class="stat">午後 <b>${r.pm.pt}</b> / ${r.pm.ptMax}<br><small>実地 ${r.pm.jp}/${r.pm.jMax}・正答 ${r.pm.ok}/${r.pm.n}</small></div>` : ""}
         <div class="stat">正答 <b>${r.ok}</b> / ${r.n}${r.skip ? `<br><small>うち未回答 ${r.skip}問</small>` : ""}</div>
         <div class="stat">所要 <b>${r.mins}</b>分</div>
       </div>
@@ -284,6 +308,7 @@ window.KAIBETSU = (() => {
         <button class="btn" onclick="KAIBETSU.review()">間違えた問題の解説を順に見る</button>
         <button class="btn" onclick="retryWrong()">間違いだけ再挑戦</button><button class="btn" onclick="printWrong()">🖨 間違えた問題を印刷</button>` : ""}
         <button class="btn" onclick="KAIBETSU.copyRec(${r.t})">📋 結果をコピー</button>
+        ${driveBtn(r.t)}
         <button class="btn" onclick="KAIBETSU.exportRec(${r.t})">この回の結果を書き出す（JSON）</button>
         <button class="btn" onclick="exportProgress()">学習記録をすべて書き出す</button>
       </div>
@@ -396,6 +421,7 @@ window.KAIBETSU = (() => {
         <div class="acts" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px">
           <button class="btn primary small" onclick="KAIBETSU.copyRec(${r.t})">📋 結果をコピー</button>
           <button class="btn small" onclick="KAIBETSU.exportRec(${r.t})">書き出す（JSON）</button>
+          ${window.SYNC && SYNC.available() ? `<button class="btn small" onclick="KAIBETSU.toDrive(${r.t})">☁ ドライブに保存</button>` : ""}
           <button class="btn small" onclick="KAIBETSU.showRec(${r.t})">結果を見る</button></div>
         <div id="kbOut${r.t}"></div></div>`;
     }).join("");
@@ -410,6 +436,8 @@ window.KAIBETSU = (() => {
     L.push(`回別模試 第${r.kai}回（${whichLabel(r.which)}） ${dt(r.t)}`);
     L.push(`総得点 ${r.pt}/${r.ptMax}（合格基準${r.ptNeed}）・実地 ${r.jp}/${r.jMax}（基準${r.jNeed}）・${r.pass ? "合格基準に到達" : "合格基準に未達"}`);
     L.push(`正答 ${r.ok}/${r.n}問${r.skip ? `（未回答${r.skip}）` : ""}・所要${r.mins}分`);
+    const pt = (name, x) => x ? `${name}合計 ${x.pt}/${x.ptMax}（実地 ${x.jp}/${x.jMax}・正答 ${x.ok}/${x.n}）` : "";
+    if(r.am || r.pm) L.push([pt("午前", r.am), pt("午後", r.pm)].filter(Boolean).join("・"));
     for(const [part, bl] of Object.entries(r.blocks || {}))
       L.push(`${part}: ` + BLOCKS.map(([k]) => `問${k.replace("-", "〜")} ${bl[k][0]}/${bl[k][1]}`).join("、"));
     if(!r.blocks){ if(r.am) L.push(`午前 ${r.am.pt}/${r.am.ptMax}`); if(r.pm) L.push(`午後 ${r.pm.pt}/${r.pm.ptMax}`); }
@@ -427,6 +455,18 @@ window.KAIBETSU = (() => {
   function outBox(t, html){
     const el = document.getElementById("kbOut" + t) || document.getElementById("kbOut");
     if(el) el.innerHTML = html;
+  }
+  // ドライブの「OT国試トレーナー_記録」へ保存（Claude が読む）。同期を使っていれば採点のあと自動で保存される
+  function driveBtn(t){
+    if(!window.SYNC || !SYNC.available()) return "";
+    const st = SYNC.status();
+    const label = st.on && st.fileScope && !st.needLogin ? "☁ ドライブに保存（自動保存ずみなら上書き）" : "☁ ドライブに保存して Claude と連動";
+    return `<button class="btn" onclick="KAIBETSU.toDrive(${t})">${label}</button>`;
+  }
+  function toDrive(t){
+    outBox(t, `<p class="muted" style="margin:8px 0 4px">ドライブに保存しています…</p>`);
+    SYNC.saveVisibleNow().then(() => outBox(t, `<p class="ok" style="margin:8px 0 4px">✅ マイドライブの「${esc(SYNC.status().folder)}」に保存しました。Claude がこの結果を読めます。</p>`))
+      .catch(e => outBox(t, `<p class="ng" style="margin:8px 0 4px">保存できませんでした: ${esc(e.message || e)}</p>`));
   }
   function copyRec(t){
     const r = recOf(t); if(!r) return;
@@ -449,6 +489,6 @@ window.KAIBETSU = (() => {
     outBox(t, `<p class="ok" style="margin:8px 0 4px">✅ ${esc(a.download)} を保存しました（ダウンロードの中）。</p>`);
   }
 
-  return {history, copyRec, exportRec, recText, tile, start, resume, discard, render, go, jump, endPart, openPm, later, quit, review, renderResult, stop, active, PASS,
+  return {history, copyRec, exportRec, recText, toDrive, tile, start, resume, discard, render, go, jump, endPart, openPm, later, quit, review, renderResult, stop, active, PASS,
           infAnswer, infNext, infQuit, infFromResult, infResume, infDiscard, showRec, active_inf: () => !!(session && session.mode === "kbinf")};
 })();
