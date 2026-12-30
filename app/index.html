@@ -1395,7 +1395,7 @@ function dzEvalHtml(q){
   return blocks;
 }
 
-const MODE_LABEL = {peek:"番号で開く", lookup:"番号で開く", mock:"模試", sanka:"三科目模試", field:"分野別模試", disease:"疾患別模試", assess:"評価別模試", rommmt:"ROM・MMT", weak:"弱点集中", range:"範囲演習", review:"今日の復習", mark:"しおり", explain:"説明", loop:"🔁 全問正解ループ", yosou:"予想模試", kaibetsu:"回別模試", fieldq:"分野", routine:"今日の問題"};
+const MODE_LABEL = {peek:"番号で開く", lookup:"番号で開く", mock:"模試", sanka:"三科目模試", field:"分野別模試", disease:"疾患別模試", assess:"評価別模試", rommmt:"ROM・MMT", weak:"弱点集中", range:"範囲演習", review:"今日の復習", mark:"しおり", explain:"説明", loop:"🔁 全問正解ループ", yosou:"予想模試", kaibetsu:"回別模試", kbinf:"無限モード", fieldq:"分野", routine:"今日の問題"};
 
 /* ================= 採点 ================= */
 function judge(q, picked){ // picked: 数値の配列
@@ -2014,26 +2014,30 @@ function submitQ(timeUp){
   if(picked.length===0 && !timeUp){ alert("選択肢を選んでください"); return; }
   const ok = judge(q, picked);
   session.results.push({id:q.id, ok, picked});
-  recordAttempt(q.id, ok, session.mode);
+  recordAttempt(q.id, ok, session.mode === "kbinf" ? "kaibetsu2" : session.mode);
+  if(session.mode === "kbinf" && window.KAIBETSU) KAIBETSU.infAnswer(q.id, ok);   // 回別模試の無限モード: 間違えた回数を数える
   renderQuestion(true, picked);
   if(session.mode === "loop") loopAfterAnswer(q, ok);
 }
 function skipQ(){
   const q = session.list[session.idx];
   session.results.push({id:q.id, ok:false, picked:[], skip:true});
-  recordAttempt(q.id, false, session.mode);
+  recordAttempt(q.id, false, session.mode === "kbinf" ? "kaibetsu2" : session.mode);
+  if(session.mode === "kbinf" && window.KAIBETSU) KAIBETSU.infAnswer(q.id, false);
   nextQ();
 }
 function nextQ(){
   loopStopTimer();
   if(session.mode === "peek"){ if(session.idx+1 < session.list.length){ session.idx++; renderQuestion(true, []); window.scrollTo(0, 0); } else home(); return; }
   if(session.mode === "loop" && session.idx+1 >= session.list.length){ loopNextLap(); return; }
+  if(session.mode === "kbinf" && window.KAIBETSU){ KAIBETSU.infNext(); return; }
   if(session.idx+1 < session.list.length){ session.idx++; if(session.mode === "loop") loopLabel(); renderQuestion(); }
   else renderResult();
 }
 function quitSession(){
   loopStopTimer();
   if(session.mode === "loop"){ loopDone(true); return; }
+  if(session.mode === "kbinf" && window.KAIBETSU){ KAIBETSU.infQuit(); return; }
   session.list = session.list.slice(0, session.idx); renderResult();
 }
 
