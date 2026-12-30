@@ -10,6 +10,8 @@
 //  - 無限モード（12/30）: 1周目で間違えた問題を順番を混ぜて出し直し、全問正解するまで周を重ねる（2周目〜）。
 //    問題ごとに間違えた回数（1周目を含む）を rec.inf.miss に残し、解答は attempts に m:"kaibetsu2" で残す。
 //    途中で閉じても localStorage "ot-kaibetsu-inf" から続きができる
+//  - これまでの結果（12/30）: タイルの「これまでの結果」から過去の回を一覧で開き、1回分を書き出す（JSON）・文字でコピーできる。
+//    コピーはチャットに貼る用の短い文。どちらも端末の中だけで作り、外へは送らない
 "use strict";
 window.KAIBETSU = (() => {
   const RUN_LS = "ot-kaibetsu-run", INF_LS = "ot-kaibetsu-inf";
@@ -102,6 +104,7 @@ window.KAIBETSU = (() => {
         <label style="font-size:13px;display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="kbTimed" ${p.timed === "1" ? "checked" : ""}>本番の制限時間（各2時間40分）</label>
         <label style="font-size:13px;display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="kbInf" ${p.inf === "1" ? "checked" : ""}>終わったら無限モード（2周目〜）に入る</label>
         <button class="btn ${run ? "" : "primary"}" onclick="KAIBETSU.start()">はじめる</button></div>
+      ${last ? `<div class="acts"><button class="btn" onclick="KAIBETSU.history()">📄 これまでの結果（${recs().length}回）・書き出し・コピー</button></div>` : ""}
       ${last ? `<p class="muted" style="margin:4px 0 0">前回: 第${last.kai}回 ${whichLabel(last.which)} ${last.pt}/${last.ptMax}点（実地 ${last.jp}/${last.jMax}）${last.pass ? "合格基準に到達" : "合格基準に未達"}</p>` : ""}
     </div>`;
   }
@@ -280,8 +283,11 @@ window.KAIBETSU = (() => {
         ${wrong ? `<button class="btn primary" onclick="KAIBETSU.infFromResult()">無限モード（2周目）をはじめる</button>
         <button class="btn" onclick="KAIBETSU.review()">間違えた問題の解説を順に見る</button>
         <button class="btn" onclick="retryWrong()">間違いだけ再挑戦</button><button class="btn" onclick="printWrong()">🖨 間違えた問題を印刷</button>` : ""}
-        <button class="btn" onclick="exportProgress()">書き出す（JSON）</button>
+        <button class="btn" onclick="KAIBETSU.copyRec(${r.t})">📋 結果をコピー</button>
+        <button class="btn" onclick="KAIBETSU.exportRec(${r.t})">この回の結果を書き出す（JSON）</button>
+        <button class="btn" onclick="exportProgress()">学習記録をすべて書き出す</button>
       </div>
+      <div id="kbOut"></div>
     </div>`;
     window.scrollTo(0, 0);
   }
@@ -363,7 +369,9 @@ window.KAIBETSU = (() => {
       <h3>間違えた回数（1周目を含む・多い順）</h3><div class="table-scroll"><table>${rows}</table></div>
       <div style="margin-top:12px"><button class="btn primary" onclick="home()">ホームへ</button>
         ${r ? `<button class="btn" onclick="KAIBETSU.showRec(${r.t})">1周目の結果を見る</button>` : ""}
-        <button class="btn" onclick="exportProgress()">書き出す（JSON）</button></div></div>`;
+        <button class="btn" onclick="KAIBETSU.copyRec(${st.t})">📋 結果をコピー</button>
+        <button class="btn" onclick="KAIBETSU.exportRec(${st.t})">この回の結果を書き出す（JSON）</button></div>
+      <div id="kbOut"></div></div>`;
     window.scrollTo(0, 0);
   }
   function showRec(t){
@@ -374,6 +382,73 @@ window.KAIBETSU = (() => {
     renderResult();
   }
 
-  return {tile, start, resume, discard, render, go, jump, endPart, openPm, later, quit, review, renderResult, stop, active, PASS,
+  /* ---------- これまでの結果・書き出し・コピー ---------- */
+  const recs = () => (store().sessions || []).filter(x => x.m === "kaibetsu");
+  const code = id => { const [k, sp, n] = id.split("-"); return `${k}${sp}${+n}`; };
+  const dt = t => new Date(t).toLocaleString("ja-JP", {year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"});
+  function history(){
+    stop();
+    const rows = recs().slice().reverse().map(r => {
+      const inf = r.inf ? `・無限モード ${r.inf.done ? `${r.inf.laps}周目で完了` : `${r.inf.laps}周目まで`}` : "";
+      return `<div class="card" style="padding:12px 14px;margin:10px 0">
+        <div><b>第${r.kai}回 ${whichLabel(r.which)}</b> <span class="muted">${dt(r.t)}</span></div>
+        <div>総得点 <b>${r.pt}</b>/${r.ptMax}（基準${r.ptNeed}）・実地 ${r.jp}/${r.jMax}（基準${r.jNeed}）・<span class="${r.pass ? "ok" : "ng"}">${r.pass ? "到達" : "未達"}</span>${inf}</div>
+        <div class="acts" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px">
+          <button class="btn primary small" onclick="KAIBETSU.copyRec(${r.t})">📋 結果をコピー</button>
+          <button class="btn small" onclick="KAIBETSU.exportRec(${r.t})">書き出す（JSON）</button>
+          <button class="btn small" onclick="KAIBETSU.showRec(${r.t})">結果を見る</button></div>
+        <div id="kbOut${r.t}"></div></div>`;
+    }).join("");
+    app.innerHTML = `<div class="card"><h2>回別模試 これまでの結果</h2>
+      <p class="muted">「結果をコピー」で、得点・内訳・分野別の誤答・間違えた問題・無限モードで間違えた回数が文字でコピーされます。Claude のチャットにそのまま貼れます。「書き出す」はファイル（JSON）で保存します。どちらも端末の中で作るだけで、どこにも送りません。</p>
+      ${rows || "<p>まだ記録がありません。</p>"}
+      <div style="margin-top:12px"><button class="btn primary" onclick="home()">ホームへ</button></div></div>`;
+    window.scrollTo(0, 0);
+  }
+  function recText(r){
+    const L = [];
+    L.push(`回別模試 第${r.kai}回（${whichLabel(r.which)}） ${dt(r.t)}`);
+    L.push(`総得点 ${r.pt}/${r.ptMax}（合格基準${r.ptNeed}）・実地 ${r.jp}/${r.jMax}（基準${r.jNeed}）・${r.pass ? "合格基準に到達" : "合格基準に未達"}`);
+    L.push(`正答 ${r.ok}/${r.n}問${r.skip ? `（未回答${r.skip}）` : ""}・所要${r.mins}分`);
+    for(const [part, bl] of Object.entries(r.blocks || {}))
+      L.push(`${part}: ` + BLOCKS.map(([k]) => `問${k.replace("-", "〜")} ${bl[k][0]}/${bl[k][1]}`).join("、"));
+    if(!r.blocks){ if(r.am) L.push(`午前 ${r.am.pt}/${r.am.ptMax}`); if(r.pm) L.push(`午後 ${r.pm.pt}/${r.pm.ptMax}`); }
+    const f = Object.entries(r.field || {}).map(([k, v]) => [k, v[1] - v[0], v[1]]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+    if(f.length) L.push("分野別の誤答: " + f.map(([k, m, n]) => `${k} ${m}/${n}`).join("、"));
+    if((r.miss || []).length) L.push(`間違えた問題（${r.miss.length}）: ` + r.miss.map(code).join(", "));
+    if(r.inf){
+      const rep = Object.entries(r.inf.miss || {}).sort((a, b) => b[1] - a[1]);
+      L.push(`無限モード: ${r.inf.done ? `${r.inf.laps}周目で全問正解` : `${r.inf.laps}周目まで（途中）`}`);
+      const many = rep.filter(x => x[1] >= 2);
+      L.push("2回以上間違えた問題: " + (many.length ? many.map(([id, n]) => `${code(id)}×${n}`).join(", ") : "なし"));
+    }
+    return L.join("\n");
+  }
+  function outBox(t, html){
+    const el = document.getElementById("kbOut" + t) || document.getElementById("kbOut");
+    if(el) el.innerHTML = html;
+  }
+  function copyRec(t){
+    const r = recOf(t); if(!r) return;
+    const txt = recText(r);
+    const box = ok => outBox(t, `<p class="${ok ? "ok" : "muted"}" style="margin:8px 0 4px">${ok ? "✅ コピーしました。チャットに貼り付けて送ってください。" : "下の文字を長押しして、すべて選択→コピーしてください。"}</p>
+      <textarea class="memo" readonly rows="8" style="width:100%" onfocus="this.select()">${esc(txt)}</textarea>`);
+    if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(() => box(true), () => box(false));
+    else box(false);
+  }
+  function exportRec(t){
+    const r = recOf(t); if(!r) return;
+    const ids = new Set(listFor(r.kai, r.which).map(q => q.id)), A = store().attempts || {}, att = {};
+    for(const id of ids){ const a = (A[id] || []).filter(x => (x.m === "kaibetsu" || x.m === "kaibetsu2") && x.t > r.t - 8 * 3600 * 1000); if(a.length) att[id] = a; }
+    const out = {format: "ot-kaibetsu-1", exported: Date.now(), sessions: [r], attempts: att, text: recText(r)};
+    const blob = new Blob([JSON.stringify(out)], {type: "application/json"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `ot_kaibetsu_${r.kai}_${new Date(r.t).toISOString().slice(0, 10)}.json`;
+    a.click();
+    outBox(t, `<p class="ok" style="margin:8px 0 4px">✅ ${esc(a.download)} を保存しました（ダウンロードの中）。</p>`);
+  }
+
+  return {history, copyRec, exportRec, recText, tile, start, resume, discard, render, go, jump, endPart, openPm, later, quit, review, renderResult, stop, active, PASS,
           infAnswer, infNext, infQuit, infFromResult, infResume, infDiscard, showRec, active_inf: () => !!(session && session.mode === "kbinf")};
 })();
