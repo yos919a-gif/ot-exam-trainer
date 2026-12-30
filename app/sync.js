@@ -4,9 +4,14 @@
 //  - 合わせ方: 両方の記録をマージする。回答履歴は和集合、しおり・メモ・復習予定は新しい方、消したものは墓標（del）で消したまま、
 //    「リセット」はそれより前の記録をすべて捨てる
 //  - いつ: 起動時、保存の5秒後、画面に戻ったとき、オンラインに復帰したとき
+//  - 見えるフォルダ（12/30）: drive.file の許可があれば、同期のたびに模試の結果と学習記録の写しを
+//    マイドライブの「OT国試トレーナー_記録」フォルダにも置く（ot_kaibetsu_results.json・ot_progress_latest.json）。
+//    本人のドライブの中だけで、このアプリが作ったファイルしか触らない。Claude（本人のドライブを読むコネクタ）が読むため
 "use strict";
 window.SYNC = (() => {   // window に置く（index.html は window.SYNC の有無で同期の有無を見分ける）
-  const SCOPE = "https://www.googleapis.com/auth/drive.appdata";
+  const SCOPE_APPDATA = "https://www.googleapis.com/auth/drive.appdata", SCOPE_FILE = "https://www.googleapis.com/auth/drive.file";
+  const SCOPE = SCOPE_APPDATA + " " + SCOPE_FILE;
+  const VFOLDER = "OT国試トレーナー_記録";
   const FILE = "ot-exam-progress.json";
   const KEY = "ot-sync-v1";
   const API = "https://www.googleapis.com";
@@ -18,6 +23,7 @@ window.SYNC = (() => {   // window に置く（index.html は window.SYNC の有
   const available = () => !!clientId() && (location.protocol === "https:" || ["localhost", "127.0.0.1"].includes(location.hostname));
   const signedIn = () => !!st.on;
   const hasToken = () => !!(st.token && st.exp && Date.now() < st.exp - 60000);
+  const hasFileScope = () => String(st.scope || "").includes(SCOPE_FILE);
 
   /* ---------- Google ログイン ---------- */
   function loadGis(){
@@ -31,13 +37,13 @@ window.SYNC = (() => {   // window に置く（index.html は window.SYNC の有
   }
   // ログインの窓は、ボタンを押したとき（signIn・resume）だけ開く。裏で開くとブラウザに止められる
   async function getToken(firstTime){
-    if(hasToken()) return st.token;
+    if(hasToken() && !firstTime) return st.token;
     await loadGis();
     return new Promise((ok, ng) => {
       const tc = google.accounts.oauth2.initTokenClient({
         client_id: clientId(), scope: SCOPE,
         callback: r => {
-          if(r && r.access_token){ st.token = r.access_token; st.exp = Date.now() + (+r.expires_in || 3600) * 1000; persist(); ok(st.token); }
+          if(r && r.access_token){ st.token = r.access_token; st.exp = Date.now() + (+r.expires_in || 3600) * 1000; st.scope = r.scope || ""; persist(); ok(st.token); }
           else ng(new Error((r && r.error) || "token"));
         },
         error_callback: e => ng(new Error((e && e.type) || "popup")),
@@ -93,6 +99,55 @@ window.SYNC = (() => {   // window に置く（index.html は window.SYNC の有
   async function removeFile(name){
     const id = await findFile(name);
     if(id){ await call(`${API}/drive/v3/files/${id}`, {method: "DELETE"}).catch(()=>{}); st.ids[name] = null; persist(); }
+  }
+
+  /* ---------- 見えるフォルダ（マイドライブ「OT国試トレーナー_記録」） ---------- */
+  async function vFolder(){
+    st.vids = st.vids || {};
+    if(st.vids._folder) return st.vids._folder;
+    const q = encodeURIComponent(`name='${VFOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+    const j = await (await call(`${API}/drive/v3/files?spaces=drive&q=${q}&fields=files(id)`)).json();
+    let id = j.files && j.files[0] && j.files[0].id;
+    if(!id){
+      const r = await (await call(`${API}/drive/v3/files?fields=id`, {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({name: VFOLDER, mimeType: "application/vnd.google-apps.folder"})})).json();
+      id = r.id;
+    }
+    st.vids._folder = id; persist();
+    return id;
+  }
+  async function vPut(name, data){
+    const folder = await vFolder(), body = typeof data === "string" ? data : JSON.stringify(data, null, 1);
+    st.vids = st.vids || {};
+    let id = st.vids[name];
+    if(!id){
+      const q = encodeURIComponent(`name='${name}' and '${folder}' in parents and trashed=false`);
+      const j = await (await call(`${API}/drive/v3/files?spaces=drive&q=${q}&fields=files(id)`)).json();
+      id = j.files && j.files[0] && j.files[0].id;
+    }
+    if(id){
+      try{ await call(`${API}/upload/drive/v3/files/${id}?uploadType=media`, {method: "PATCH", headers: {"Content-Type": "application/json"}, body}); return; }
+      catch(e){ if(!/404/.test(String(e.message))) throw e; st.vids[name] = null; st.vids._folder = null; persist(); return vPut(name, data); }
+    }
+    const b = "otv" + Date.now();
+    const meta = JSON.stringify({name, parents: [folder], mimeType: "application/json"});
+    const mp = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`;
+    const j = await (await call(`${API}/upload/drive/v3/files?uploadType=multipart&fields=id`,
+      {method: "POST", headers: {"Content-Type": `multipart/related; boundary=${b}`}, body: mp})).json();
+    st.vids[name] = j.id; persist();
+  }
+  // 模試の結果が変わったとき（または前回から30分たったとき）だけ書く
+  async function exportVisible(data, force){
+    if(!hasFileScope() || !hasToken()) return false;
+    const kb = (data.sessions || []).filter(x => x.m === "kaibetsu");
+    const mark = canon((data.sessions || []).map(x => [x.t, x.m, x.inf ? x.inf.t : 0]));
+    if(!force && st.vmark === mark && Date.now() - (st.vat || 0) < 30 * 60000) return false;
+    const text = r => (window.KAIBETSU && KAIBETSU.recText) ? KAIBETSU.recText(r) : "";
+    await vPut("ot_kaibetsu_results.json", {format: "ot-kaibetsu-results-1", updated: new Date().toISOString(),
+      note: "回別模試の結果（新しい順）。text はチャットに貼るのと同じ要約", records: kb.slice().reverse().map(r => Object.assign({text: text(r)}, r))});
+    await vPut("ot_progress_latest.json", Object.assign({format: "ot-progress-1", updated: new Date().toISOString()}, data));
+    st.vmark = mark; st.vat = Date.now(); st.vErr = ""; persist();
+    return true;
   }
 
   /* ---------- マージ ---------- */
@@ -159,6 +214,7 @@ window.SYNC = (() => {   // window に置く（index.html は window.SYNC の有
       if(changedLocal){ applying = true; try{ io.put(merged); } finally{ applying = false; } }
       if(!remote || canon(merged) !== canon(remote)) await upload(merged);
       st.lastSync = Date.now(); persist();
+      try{ await exportVisible(merged); }catch(e){ st.vErr = String(e.message || e); persist(); console.warn("ドライブの記録フォルダに書けません", e); }
       if(changedLocal && io.onMerged) io.onMerged();
       return true;
     }catch(e){ lastErr = String(e.message || e); console.warn("同期失敗", reason, e); return false; }
@@ -185,12 +241,33 @@ window.SYNC = (() => {   // window に置く（index.html は window.SYNC の有
     if(!ok && lastErr) throw new Error(lastErr);
     return ok;
   }
+  // 見えるフォルダへの保存の許可を足す（ボタンから。ログインの窓が開く）
+  async function grantFile(){
+    if(!available()) throw new Error("同期の設定がありません");
+    await getToken(true);
+    if(!hasFileScope()) throw new Error("ドライブへの保存が許可されませんでした（許可の画面でチェックを入れてください）");
+    st.on = true; needLogin = false; st.vmark = ""; persist();
+    await syncNow("grant");
+    if(st.vErr) throw new Error(st.vErr);
+    return true;
+  }
+  // 今すぐ見えるフォルダに書く（結果画面のボタンから。期限切れならログインの窓を開く）
+  async function saveVisibleNow(){
+    if(!available()) throw new Error("同期の設定がありません");
+    if(!st.on || !hasFileScope()) return grantFile();
+    if(!hasToken()) await getToken(false);
+    needLogin = false;
+    await syncNow("visible-save");
+    await exportVisible(io.get(), true);
+    return true;
+  }
   async function signOut(){
     try{ if(st.token && window.google) google.accounts.oauth2.revoke(st.token, () => {}); }catch(e){}
     st = {}; persist();
   }
   const lastSyncText = () => st.lastSync ? new Date(st.lastSync).toLocaleString("ja-JP", {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"}) : "まだ";
-  const status = () => ({busy, lastErr, lastSync: st.lastSync || 0, on: signedIn(), needLogin: needLogin || (signedIn() && !hasToken())});
+  const status = () => ({busy, lastErr, lastSync: st.lastSync || 0, on: signedIn(), needLogin: needLogin || (signedIn() && !hasToken()),
+    fileScope: hasFileScope(), vAt: st.vat || 0, vErr: st.vErr || "", folder: VFOLDER});
   // 教科書データなど、学習記録以外のファイルを Drive のアプリ専用領域に置く・読む（ログインしていなければ何もしない）
   const files = {
     get: name => signedIn() && navigator.onLine ? download(name) : Promise.resolve(null),
@@ -198,5 +275,5 @@ window.SYNC = (() => {   // window に置く（index.html は window.SYNC の有
     remove: name => signedIn() && navigator.onLine ? removeFile(name) : Promise.resolve(),
     list: prefix => signedIn() && navigator.onLine ? listFiles(prefix) : Promise.resolve([]),
   };
-  return {available, signedIn, signIn, signOut, syncNow, schedule, init, lastSyncText, status, merge, files};
+  return {available, signedIn, signIn, signOut, syncNow, schedule, init, lastSyncText, status, merge, files, grantFile, saveVisibleNow};
 })();

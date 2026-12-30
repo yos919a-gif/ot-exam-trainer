@@ -2770,11 +2770,15 @@ function syncUi(){
   if(!SYNC.available()) return `<div class="muted">端末間の同期（Google Drive）を使うには、config.js に Google のクライアントIDを設定します。</div>`;
   const st = SYNC.status();
   if(!st.on) return `<div style="margin-bottom:10px"><button class="btn small primary" onclick="SYNC.signIn().then(()=>home()).catch(e=>alert('ログインできませんでした: '+e.message))">☁ Googleでログインして端末間で同期</button>
-    <div class="muted">学習記録を自分の Google Drive のアプリ専用領域に置き、スマホ・PCで同じ記録にします。</div></div>`;
+    <div class="muted">学習記録を自分の Google Drive のアプリ専用領域に置き、スマホ・PCで同じ記録にします。模試の結果はマイドライブの「${esc(st.folder)}」フォルダにも保存し、Claude が読めるようにします。</div></div>`;
+  const vline = st.fileScope
+    ? `<div class="muted">📁 模試の結果と学習記録の写しを、マイドライブの「${esc(st.folder)}」にも保存しています${st.vAt ? `（最終 ${new Date(st.vAt).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}）` : ""}。${st.vErr ? ` <span style="color:var(--ng)">— ${esc(st.vErr)}</span>` : ""}</div>`
+    : `<div style="margin-top:6px"><button class="btn small primary" onclick="SYNC.grantFile().then(()=>home()).catch(e=>alert(e.message))">📁 模試の結果をドライブにも保存する（Claude と連動）</button>
+       <div class="muted">マイドライブに「${esc(st.folder)}」フォルダを作り、模試の結果を自動で置きます。Google の許可画面が1回出ます。このアプリが作ったファイルしか触りません。</div></div>`;
   return `<div style="margin-bottom:10px">☁ Google Drive と同期中（最終 ${SYNC.lastSyncText()}）${st.lastErr?` <span style="color:var(--ng)">— ${esc(st.lastErr)}</span>`:""}
     ${st.needLogin ? `<button class="btn small primary" onclick="SYNC.signIn().then(()=>home()).catch(e=>alert('ログインできませんでした: '+e.message))">もう一度ログインして同期</button>`
       : `<button class="btn small" onclick="SYNC.syncNow('manual').then(()=>home())">今すぐ同期</button>`}
-    <button class="btn small" onclick="SYNC.signOut().then(()=>home())">ログアウト</button></div>`;
+    <button class="btn small" onclick="SYNC.signOut().then(()=>home())">ログアウト</button>${vline}</div>`;
 }
 const GENMOCK_LS = "ot-genmock-v1";   // 組み替え模試の記録（genmock.html が書く。学習記録とは別）
 function genmockHist(){ try{ return JSON.parse(localStorage.getItem(GENMOCK_LS) || "[]"); }catch(e){ return []; } }
