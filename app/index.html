@@ -620,6 +620,7 @@ body:has(.loopbar) #app{padding-bottom:110px}
 <script src="kin.js"></script>
 <script src="agaki.js"></script>
 <script src="kaibetsu.js"></script>
+<script src="bunseki.js"></script>
 <script src="print.js"></script>
 <script>
 "use strict";
@@ -680,9 +681,11 @@ async function initStore(){
   }catch(e){}
   try{ S = normS(JSON.parse(localStorage.getItem(LS_KEY)) || {}); }catch(e){}
 }
-function recordAttempt(id, ok, mode){
-  const s = store();
-  (s.attempts[id] = s.attempts[id] || []).push({t: Date.now(), ok: ok?1:0, m: mode});
+const PICK_MODES = {yosou:1, mock:1, sanka:1, kaibetsu2:1, jakuten:1};   // 間違えたときに選んだ番号を残すモード（模試の分析で誤答の型を数える。1/2〜）
+function recordAttempt(id, ok, mode, picked){
+  const s = store(), a = {t: Date.now(), ok: ok?1:0, m: mode};
+  if(!ok && PICK_MODES[mode] && picked && picked.length) a.p = picked.slice();
+  (s.attempts[id] = s.attempts[id] || []).push(a);
   srsUpdate(id, ok);
   save(s);
 }
@@ -1395,7 +1398,7 @@ function dzEvalHtml(q){
   return blocks;
 }
 
-const MODE_LABEL = {peek:"番号で開く", lookup:"番号で開く", mock:"模試", sanka:"三科目模試", field:"分野別模試", disease:"疾患別模試", assess:"評価別模試", rommmt:"ROM・MMT", weak:"弱点集中", range:"範囲演習", review:"今日の復習", mark:"しおり", explain:"説明", loop:"🔁 全問正解ループ", yosou:"予想模試", kaibetsu:"回別模試", kbinf:"無限モード", fieldq:"分野", routine:"今日の問題"};
+const MODE_LABEL = {peek:"番号で開く", lookup:"番号で開く", mock:"模試", sanka:"三科目模試", field:"分野別模試", disease:"疾患別模試", assess:"評価別模試", rommmt:"ROM・MMT", weak:"弱点集中", range:"範囲演習", review:"今日の復習", mark:"しおり", explain:"説明", loop:"🔁 全問正解ループ", yosou:"予想模試", kaibetsu:"回別模試", kbinf:"無限モード", fieldq:"分野", routine:"今日の問題", jakuten:"弱点テスト"};
 
 /* ================= 採点 ================= */
 function judge(q, picked){ // picked: 数値の配列
@@ -1447,6 +1450,7 @@ function home(){ if(typeof loopStopTimer==="function") loopStopTimer(); if(windo
   <div class="sec">模試・演習 <span style="margin-left:auto"><button class="btn small ${lookupOn()?"primary":""}" onclick="toggleLookup()" title="オンにすると、解答する前から問題文・選択肢の用語に下線が出て、タップで意味を見られます">📖 用語を見ながら解く: ${lookupOn()?"オン":"オフ"}</button></span></div>
   <div class="tiles">
     ${window.KAIBETSU ? KAIBETSU.tile() : ""}
+    ${window.BUNSEKI ? BUNSEKI.tile() : ""}
     ${BLUEPRINT && Object.keys(QFIELD).length ? `<div class="tile c1"><div class="top"><span class="ic">🎯</span><h3>予想模試</h3></div>
       <p>過去12回の「何番に何の分野が出たか」の設計図どおりに並べる本番型。各番号には同じ区分の過去問から、まだ解いていない問題・間違えた問題を優先して入れる。</p>
       <div class="acts"><button class="btn primary" onclick="startYosou(2)">本番型 200問</button><button class="btn" onclick="startYosou(1)">午前だけ 100問</button></div></div>` : ""}
@@ -1495,7 +1499,7 @@ function home(){ if(typeof loopStopTimer==="function") loopStopTimer(); if(windo
   </div>
   ${lossCard()}
   ${radarCard()}
-  <div class="sec">科目別の成績 <span style="margin-left:auto"><button class="btn small" onclick="renderTrend()">📈 成績の推移</button></span></div>
+  <div class="sec">科目別の成績 <span style="margin-left:auto"><button class="btn small" onclick="renderTrend()">📈 成績の推移</button>${window.BUNSEKI ? `<button class="btn small" onclick="BUNSEKI.render()">🎯 模試の分析・弱点テスト</button>` : ""}</span></div>
   <div class="card">
     <details class="opts" style="border-top:0;margin:0;padding:0"><summary>18科目の正答率を見る</summary><div class="subj" style="margin-top:10px">${rows}</div></details>
     <details class="opts"><summary>教科書データ${window.TEXTBOOK && TEXTBOOK.has() ? "（取り込み済み）" : ""}</summary><div style="margin-top:8px">${textbookUi()}</div></details>
@@ -2014,7 +2018,7 @@ function submitQ(timeUp){
   if(picked.length===0 && !timeUp){ alert("選択肢を選んでください"); return; }
   const ok = judge(q, picked);
   session.results.push({id:q.id, ok, picked});
-  recordAttempt(q.id, ok, session.mode === "kbinf" ? "kaibetsu2" : session.mode);
+  recordAttempt(q.id, ok, session.mode === "kbinf" ? "kaibetsu2" : session.mode, picked);
   if(session.mode === "kbinf" && window.KAIBETSU) KAIBETSU.infAnswer(q.id, ok);   // 回別模試の無限モード: 間違えた回数を数える
   renderQuestion(true, picked);
   if(session.mode === "loop") loopAfterAnswer(q, ok);
@@ -2155,7 +2159,7 @@ function renderResult(){
   res.forEach(r=>{ const k=byId[r.id].科目; (bySub[k]=bySub[k]||{ok:0,n:0});
                    bySub[k].n++; if(r.ok)bySub[k].ok++; });
   const sanka = session.mode === "sanka";  // 三科目模試: 解いた科目すべてで60%以上なら合格ライン（実地の換算なし）
-  const themed = ["field", "disease", "assess", "rommmt", "fieldq", "routine"].includes(session.mode);  // 分野別・疾患別: 全体の正答率60%以上（実地の換算なし）
+  const themed = ["field", "disease", "assess", "rommmt", "fieldq", "routine", "jakuten"].includes(session.mode);  // 分野別・疾患別: 全体の正答率60%以上（実地の換算なし）
   const pass = sanka ? (res.length > 0 && Object.values(bySub).every(v=>v.ok/v.n >= 0.6))
              : themed ? (res.length > 0 && okN/res.length >= 0.6)
                      : ptMax ? (pt/ptMax >= 0.6 && jp >= jNeed) : false;
@@ -2200,6 +2204,8 @@ function renderResult(){
     <div style="margin-top:12px">
       <button class="btn primary" onclick="home()">ホームへ</button>
       ${session.mode==="routine"?`<button class="btn" onclick="startRoutine(${session.list.length})">続けてもう${session.list.length}問</button>`:""}
+      ${session.mode==="jakuten" && window.BUNSEKI?`<button class="btn" onclick="BUNSEKI.again()">🎯 弱点テストをもう1セット</button>`:""}
+      ${["yosou","mock","sanka"].includes(session.mode) && window.BUNSEKI?`<button class="btn" onclick="BUNSEKI.start()">🎯 この結果も入れて弱点テスト</button><button class="btn" onclick="BUNSEKI.render()">📈 模試の傾向を見る</button>`:""}
       ${wrong && similarOfWrong().length ? `<button class="btn" onclick="startSimilar()" title="同じことを別の選択肢で問うた過去問">間違えた問題の類問（${similarOfWrong().length}問）</button>` : ""}
       ${wrong?`<button class="btn" onclick="retryWrong()">間違いだけ再挑戦</button><button class="btn" onclick="printWrong()">🖨 間違えた問題を印刷</button>`:""}
     </div>

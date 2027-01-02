@@ -307,6 +307,7 @@ window.KAIBETSU = (() => {
         ${wrong ? `<button class="btn primary" onclick="KAIBETSU.infFromResult()">無限モード（2周目）をはじめる</button>
         <button class="btn" onclick="KAIBETSU.review()">間違えた問題の解説を順に見る</button>
         <button class="btn" onclick="retryWrong()">間違いだけ再挑戦</button><button class="btn" onclick="printWrong()">🖨 間違えた問題を印刷</button>` : ""}
+        ${window.BUNSEKI ? `<button class="btn primary" onclick="BUNSEKI.start()">🎯 この結果も入れて弱点テスト</button><button class="btn" onclick="BUNSEKI.render()">📈 模試の傾向を見る</button>` : ""}
         <button class="btn" onclick="KAIBETSU.copyRec(${r.t})">📋 結果をコピー</button>
         ${driveBtn(r.t)}
         <button class="btn" onclick="KAIBETSU.exportRec(${r.t})">この回の結果を書き出す（JSON）</button>

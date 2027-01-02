@@ -4,6 +4,8 @@
 （https://yos919a-gif.github.io/ot-exam-trainer/ 、main に入ると約40秒で反映）。
 返事・コメント・コミットメッセージ・PR の説明は日本語で書く。
 
+**作業の前に `PROGRESS.md`（進み具合メモ）を読み、終わったら書き足す。** Claude Code・チャット・Duet など、どこで作業しても流れが切れないようにするため。
+
 ## 構成
 - `index.html` … `app/` へ飛ばすだけ
 - `app/` … アプリ本体。ビルドなしの素の HTML/CSS/JS（フレームワーク・npm なし）
